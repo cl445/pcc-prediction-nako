@@ -165,10 +165,10 @@ _DISPLAY_LABELS: dict[str, str] = {
     "PHQ-9 baseline (0-27)": r"\acs{PHQ-9} at baseline (\numrange{0}{27})",
     "GAD-7 baseline (0-21)": r"\acs{GAD-7} at baseline (\numrange{0}{21})",
     "MINI major depression (baseline)": r"\acs{MINI} major depression (baseline)",
-    "Underweight (<18.5)": r"Underweight (\num{<18.5})",
-    "Normal (18.5--24.9)": r"Normal (\numrange{18.5}{24.9})",
-    "Overweight (25--29.9)": r"Overweight (\numrange{25}{29.9})",
-    r"Obese ($\geq$30)": r"Obese (\num{\geq 30})",
+    "Underweight (<18.5)": r"Underweight ($\leq$\num{18.5})",
+    "Normal (18.5--24.9)": r"Normal ($>$\num{18.5} to \num{25})",
+    "Overweight (25--29.9)": r"Overweight ($>$\num{25} to \num{30})",
+    r"Obese ($\geq$30)": r"Obese ($>$\num{30})",
 }
 
 # Rows computed for the JSON payload but left out of the printed table: the
