@@ -482,6 +482,10 @@ variables to nine blocks, one for each derived imaging dataset, and adds
 analyses of brain structure outside the prediction model, so its results
 differ from those of the earlier releases.
 
+Releases from `v1.3.0` on are archived at Zenodo.
+https://doi.org/10.5281/zenodo.25105143 always resolves to the latest release;
+`v1.3.0` itself is https://doi.org/10.5281/zenodo.25105144.
+
 ## License
 
 MIT — see [LICENSE](LICENSE). The licence covers this code only. It does not
