@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Any
 
@@ -48,20 +48,66 @@ from pcc_analysis.data_processing.smoking import process_smoking
 logger = logging.getLogger(__name__)
 
 
-def process_all(config: dict[str, Any] | None = None) -> dict[str, Path | list[Path]]:
-    """Run every processor and write parquet files to ``data/processed/``.
+PROCESSOR_NAMES: tuple[str, ...] = (
+    "demographics",
+    "ses",
+    "cardiovascular",
+    "cognitive_tests",
+    "corona2",
+    "acute_infection",
+    "kvad",
+    "lab_values",
+    "lung_function",
+    "medical_history",
+    "mental_health",
+    "physical_activity",
+    "psychometric",
+    "mri1",
+    "mri2",
+    "mri3",
+    "followup1_olfactometry",
+    "followup1_lab_values",
+    "followup1_sleep_objective",
+    "followup1_feno",
+    "followup1_markers_misc",
+    "followup1_visit_meta",
+    "mh_longitudinal",
+    "kvad_pcs_proxy",
+    "pcs_corona1_acute",
+    "smoking",
+    "phq9_items",
+    "gpaq_activity",
+)
+"""Every processor ``process_all`` can run, in the order it runs them."""
+
+
+def process_all(
+    config: dict[str, Any] | None = None,
+    only: Collection[str] | None = None,
+) -> dict[str, Path | list[Path]]:
+    """Run the processors and write parquet files to ``data/processed/``.
 
     Parameters
     ----------
     config : dict, optional
         Pre-loaded config dict.  When *None*, ``load_config()`` is called
         automatically via ``NAKOPaths`` / ``get_processed_dir``.
+    only : collection of str, optional
+        Names from :data:`PROCESSOR_NAMES` to run. When *None*, all of them.
+        A name outside that list is an error rather than a silent no-op.
 
     Returns
     -------
     dict[str, Path | list[Path]]
         Mapping from processor name to the path(s) of the output files.
     """
+    if only is not None:
+        unknown = sorted(set(only) - set(PROCESSOR_NAMES))
+        if unknown:
+            raise ValueError(
+                f"Unknown processor(s): {unknown}. Known: {list(PROCESSOR_NAMES)}"
+            )
+
     nako = NAKOPaths(config)
     out_dir = get_processed_dir(config)
 
@@ -260,12 +306,26 @@ def process_all(config: dict[str, Any] | None = None) -> dict[str, Path | list[P
         "pcs_corona1_acute": lambda: process_pcs_corona1_acute(nako, out_dir),
     }
 
+    unlisted = sorted(set(dispatch) ^ set(PROCESSOR_NAMES))
+    if unlisted:
+        raise RuntimeError(f"PROCESSOR_NAMES is out of step with dispatch: {unlisted}")
+    if only is not None:
+        unavailable = sorted(set(only) - set(processors))
+        if unavailable:
+            logger.warning(
+                "Requested but not runnable with the configured data: %s",
+                unavailable,
+            )
+        processors = [name for name in processors if name in only]
+
+    failed: list[str] = []
     for name in processors:
         logger.info("-" * 60)
         try:
             outputs[name] = dispatch[name]()
         except Exception:
             logger.exception("Failed to process %s", name)
+            failed.append(name)
 
     logger.info("=" * 80)
     logger.info(
@@ -274,5 +334,13 @@ def process_all(config: dict[str, Any] | None = None) -> dict[str, Path | list[P
         len(processors),
     )
     logger.info("=" * 80)
+    if failed:
+        # Every processor is still attempted, so one run reports all that is
+        # wrong. But a model fitted without a modality that failed to process
+        # is a different model, so the step as a whole must not pass.
+        raise RuntimeError(
+            f"{len(failed)} of {len(processors)} processors failed: "
+            f"{', '.join(failed)}. See the log above for each traceback."
+        )
 
     return outputs

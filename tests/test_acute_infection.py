@@ -236,3 +236,27 @@ def test_infection_month_is_counted_from_the_reference_month() -> None:
     assert months.iloc[0] == 27  # 2022-03
     # 1800-01-01 is the missing marker, not a date 2,400 months early.
     assert pd.isna(months.iloc[4])
+
+
+def test_the_second_infection_is_dated_like_the_first() -> None:
+    """Months since December 2019, with both missing markers left out."""
+    result = _extract_acute_infection(
+        _frame(
+            d_co2_h5=[
+                "1800-01-01 00:00:00",  # permitted skip: no second infection
+                "2022-06-01 00:00:00",
+                "2021-01-01 00:00:00",
+                "1900-01-01 00:00:00",  # no answer
+                "1800-01-01 00:00:00",
+            ]
+        )
+    )
+
+    months = result["second_infection_months"]
+    assert months.iloc[1] == 30
+    assert months.iloc[2] == 13
+    assert months.drop(index=months.index[[1, 2]]).isna().all()
+
+
+def test_a_delivery_without_the_second_date_has_no_such_column() -> None:
+    assert "second_infection_months" not in _extract_acute_infection(_frame()).columns

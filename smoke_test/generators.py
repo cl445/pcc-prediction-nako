@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 from pandas.api.typing import NAType
 
+from pcc_analysis.mri_blocks import MRI_BLOCK_KEYS
 from smoke_test._profile_types import (
     COLUMN_DTYPES,
     BooleanColumnProfile,
@@ -851,12 +852,7 @@ smoke-test assertions if you lower it.
 """
 
 _MRI_PARQUET_NAMES: tuple[str, ...] = (
-    "mri_cortical_desikan_killiany",
-    "mri_cortical_destrieux",
-    "mri_cortical_julich",
-    "mri_cortical_yeo_networks",
-    "mri_subcortical",
-    "mri_cerebellar",
+    *MRI_BLOCK_KEYS,
     "mri_etiv",
 )
 """Modality names thinned to the MRI sub-cohort in ``generate_all``."""

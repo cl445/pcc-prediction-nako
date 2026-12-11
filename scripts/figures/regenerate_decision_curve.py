@@ -13,6 +13,8 @@ from _style import (  # configures matplotlib for PGF
 )
 from matplotlib.figure import Figure
 
+from pcc_analysis._cli import parse_no_arguments
+
 # --- Config ---
 PREDICTIONS_PATH = RUNS / "primary" / "predictions.csv"
 
@@ -32,7 +34,7 @@ def plot_dca(dca_df: pd.DataFrame) -> Figure:
         df["net_benefit"],
         color=STEEL_BLUE,
         linewidth=1.8,
-        label="PCC Multimodal Pipeline",
+        label="Stacked model",
     )
 
     # Treat all
@@ -79,7 +81,7 @@ def plot_dca(dca_df: pd.DataFrame) -> Figure:
     ax.set_xlabel("Threshold Probability")
     ax.set_ylabel("Net Benefit")
     ax.grid(alpha=0.2, linestyle="--")
-    ax.legend(loc="upper right", framealpha=0.9)
+    ax.legend(loc="upper right", frameon=False)
 
     fig.tight_layout()
     return fig
@@ -109,6 +111,7 @@ def report_useful_range(y_true: np.ndarray, y_pred_proba: np.ndarray) -> None:
 
 
 def main() -> None:
+    parse_no_arguments(__doc__)
     df = pd.read_csv(PREDICTIONS_PATH)
     y_true = df["y_true"].to_numpy()
     y_pred_proba = df["y_pred_proba"].to_numpy()

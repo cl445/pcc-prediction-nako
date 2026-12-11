@@ -10,6 +10,7 @@ from typing import override
 import numpy as np
 import pandas as pd
 
+from pcc_analysis.mri_blocks import MRI_BLOCK_KEYS
 from smoke_test._profile_types import (
     BooleanColumnProfile,
     CategoricalColumnProfile,
@@ -52,12 +53,7 @@ MODALITIES = [
     # acute course is post-exposure, so severity_interaction is its only
     # consumer.
     "acute_infection",
-    "mri_cortical_desikan_killiany",
-    "mri_cortical_destrieux",
-    "mri_cortical_julich",
-    "mri_cortical_yeo_networks",
-    "mri_subcortical",
-    "mri_cerebellar",
+    *MRI_BLOCK_KEYS,
     "mri_etiv",
     "followup1_olfactometry",
     "followup1_visit_meta",

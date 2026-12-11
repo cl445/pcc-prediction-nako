@@ -44,6 +44,8 @@ from rich.console import Console
 from rich.logging import RichHandler
 from rich.table import Table
 
+from pcc_analysis._cli import parse_no_arguments
+from pcc_analysis._provenance import write_output_provenance
 from pcc_analysis.config import get_paper_constants_dir
 from pcc_analysis.data_manager import load_pipeline_data
 from pcc_analysis.sensitivity import (
@@ -133,6 +135,7 @@ def _bound_confounding(adjusted: OddsRatio, p_unexposed: float) -> dict[str, Any
 
 
 def main() -> None:
+    parse_no_arguments(__doc__)
     logging.basicConfig(
         level=logging.INFO,
         format="%(message)s",
@@ -232,6 +235,7 @@ def main() -> None:
 
     out_path = get_paper_constants_dir() / "e_value.json"
     out_path.write_text(json.dumps(summary, indent=2))
+    write_output_provenance(out_path)
 
     # Pretty-print
     tbl = Table(

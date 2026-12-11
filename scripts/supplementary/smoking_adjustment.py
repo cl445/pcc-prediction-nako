@@ -8,7 +8,7 @@ and reports how far the odds ratio moves.
 
 It is deliberately a sensitivity analysis and not a change to the primary
 model. The headline odds ratio and the E-value built on it stay defined by
-the pre-specified age, sex and centre adjustment; what this adds is a
+the age, sex and centre adjustment; what this adds is a
 quantified answer to "how much of it is smoking?".
 
 Three models, in the order they should be read:
@@ -62,6 +62,8 @@ from rich.console import Console
 from rich.logging import RichHandler
 from rich.table import Table
 
+from pcc_analysis._cli import parse_no_arguments
+from pcc_analysis._provenance import write_output_provenance
 from pcc_analysis.config import get_paper_constants_dir, get_processed_dir
 from pcc_analysis.data_manager import FULL_STACK_JOINS, load_pipeline_data
 from pcc_analysis.sensitivity import (
@@ -455,6 +457,7 @@ def tobacco_parquet_path() -> Path:
 
 
 def main() -> None:
+    parse_no_arguments(__doc__)
     logging.basicConfig(
         level=logging.INFO,
         format="%(message)s",
@@ -491,6 +494,7 @@ def main() -> None:
     constants_dir = get_paper_constants_dir()
     json_path = constants_dir / "smoking_adjustment.json"
     json_path.write_text(json.dumps(panel, indent=2))
+    write_output_provenance(json_path)
     tex_path = constants_dir / "smoking_adjustment_tex.tex"
     tex_path.write_text("\n".join(_tex_lines(panel)) + "\n")
     console.print(f"\nWrote {json_path}\n      {tex_path}")

@@ -5,7 +5,7 @@ and the target run's ``transfer_summary.json`` and emits:
 
 - ``results/tables/table_transport_panel.tex`` — three-row LaTeX table
   (ROC-AUC, Calibration Slope, Calibration Intercept) with source
-  point, target point + 95 % CI, pre-specified equivalence band, and
+  point, target point + 95 % CI, equivalence band, and
   PASS/FAIL per sub-test.
 - ``results/tables/table_transport_panel.json`` — identical content
   as JSON so paper tooling can render a TikZ forest plot later.
@@ -26,6 +26,7 @@ from typing import Any
 
 import pandas as pd
 
+from pcc_analysis._provenance import write_output_provenance
 from pcc_analysis.config import get_paper_tables_dir
 from pcc_analysis.run_comparability import assert_comparable_runs
 
@@ -151,10 +152,12 @@ def render_latex(panel: dict[str, Any]) -> str:
         r"\centering"
         "\n"
         r"\caption{\textbf{Within-study transportability performance-equivalence "
-        r"panel.} Target-cohort \qty{95}{\percent} CI must lie entirely within the "
-        "pre-specified equivalence band for PASS.  Bands follow literature-standard "
-        "clinical-prediction-model transportability thresholds "
-        r"\citep{vancalster_2016}.}"
+        r"panel.} The target-cohort \qty{95}{\percent} CI must lie entirely within "
+        "the equivalence band for a pass. Intervals of the calibration measures "
+        r"from \num{100000} unstratified bootstrap resamples; the interval of the "
+        r"\acs{ROC}-\acs{AUC} from \num{1000} resamples stratified by outcome. "
+        "The bands are this study's own convention, fixed before the runs "
+        "reported here.}"
         "\n"
         r"\label{tab:transport_panel}"
         "\n"
@@ -223,6 +226,7 @@ def main() -> None:
     json_path = tables_dir / "table_transport_panel.json"
     with json_path.open("w") as f:
         json.dump(panel, f, indent=2, default=float)
+    write_output_provenance(json_path)
     print(f"Saved: {json_path}")
 
     tex_path = tables_dir / "table_transport_panel.tex"

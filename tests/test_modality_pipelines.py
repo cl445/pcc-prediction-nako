@@ -9,6 +9,11 @@ from sklearn.pipeline import Pipeline
 
 from pcc_analysis.custom_pipeline import ConfoundedPipeline
 from pcc_analysis.modality_pipelines import ModalityPipelineFactory
+from pcc_analysis.mri_blocks import (
+    MRI_BLOCK_KEYS,
+    PCA_MIN_FEATURES,
+    mri_block_variables,
+)
 from pcc_analysis.orthogonalization import Orthogonalizer
 from pcc_analysis.stability_selection import StabilitySelector
 
@@ -90,7 +95,6 @@ def test_cognitive_pipeline_orthogonalizes(factory: ModalityPipelineFactory) -> 
         "create_cardiovascular_pipeline",
         "create_lung_function_pipeline",
         "create_mental_health_pipeline",
-        "create_mri_pipeline",
     ],
 )
 def test_no_pipeline_carries_a_feature_selector(
@@ -100,6 +104,14 @@ def test_no_pipeline_carries_a_feature_selector(
     builders grows a selector again, it has to be argued for rather than
     reappear."""
     pipe = getattr(factory, builder)()
+    assert not _has_step_type(pipe, StabilitySelector)
+
+
+@pytest.mark.parametrize("block", MRI_BLOCK_KEYS)
+def test_no_mri_pipeline_carries_a_feature_selector(
+    factory: ModalityPipelineFactory, block: str
+) -> None:
+    pipe = factory.create_mri_pipeline(block)
     assert not _has_step_type(pipe, StabilitySelector)
 
 
@@ -128,35 +140,43 @@ def test_lung_function_pipeline_no_stability(
 # -- MRI pipelines -----------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "atlas",
-    ["desikan", "destrieux", "julich", "yeo", "subcortical", "cerebellar"],
-)
-def test_mri_pipeline_valid_atlases(
-    factory: ModalityPipelineFactory, atlas: str
+@pytest.mark.parametrize("block", MRI_BLOCK_KEYS)
+def test_mri_pipeline_for_every_block(
+    factory: ModalityPipelineFactory, block: str
 ) -> None:
-    pipe = factory.create_mri_pipeline(atlas)
+    pipe = factory.create_mri_pipeline(block)
     assert isinstance(pipe, ConfoundedPipeline)
     names = _step_names(pipe)
     assert "etiv_confounder" in names
     assert "classifier" in names
 
 
-@pytest.mark.parametrize(
-    "atlas", ["desikan", "destrieux", "julich", "yeo", "subcortical"]
-)
-def test_mri_pipeline_pca_atlases(factory: ModalityPipelineFactory, atlas: str) -> None:
-    pipe = factory.create_mri_pipeline(atlas)
-    assert "pca" in _step_names(pipe)
+@pytest.mark.parametrize("block", MRI_BLOCK_KEYS)
+def test_mri_pipeline_reduces_wide_blocks_only(
+    factory: ModalityPipelineFactory, block: str
+) -> None:
+    wide = len(mri_block_variables(block)) > PCA_MIN_FEATURES
+    assert ("pca" in _step_names(factory.create_mri_pipeline(block))) == wide
 
 
-def test_mri_cerebellar_no_pca(factory: ModalityPipelineFactory) -> None:
-    pipe = factory.create_mri_pipeline("cerebellar")
-    assert "pca" not in _step_names(pipe)
+def test_mri_lesion_block_enters_on_the_log_scale(
+    factory: ModalityPipelineFactory,
+) -> None:
+    names = _step_names(factory.create_mri_pipeline("mri_wm_lesions"))
+    assert "log1p" in names
+    assert "pca" not in names
 
 
-def test_mri_unknown_atlas_raises(factory: ModalityPipelineFactory) -> None:
-    with pytest.raises(ValueError, match="Unknown atlas"):
+def test_mri_pipeline_accepts_the_key_without_prefix(
+    factory: ModalityPipelineFactory,
+) -> None:
+    assert _step_names(factory.create_mri_pipeline("julich")) == _step_names(
+        factory.create_mri_pipeline("mri_julich")
+    )
+
+
+def test_mri_unknown_block_raises(factory: ModalityPipelineFactory) -> None:
+    with pytest.raises(ValueError, match="Unknown MRI block"):
         factory.create_mri_pipeline("nonexistent")
 
 
@@ -165,12 +185,10 @@ def test_mri_unknown_atlas_raises(factory: ModalityPipelineFactory) -> None:
 
 def test_create_all_pipelines_count(factory: ModalityPipelineFactory) -> None:
     all_pipes = factory.create_all_pipelines()
-    # 9 non-MRI + 6 MRI atlases = 15
-    assert len(all_pipes) == 15
+    assert len(all_pipes) == 9 + len(MRI_BLOCK_KEYS)
     assert "demographics" in all_pipes
     assert "mental_health" in all_pipes
-    assert "mri_desikan" in all_pipes
-    assert "mri_cerebellar" in all_pipes
+    assert set(MRI_BLOCK_KEYS) <= set(all_pipes)
 
 
 # -- Fit smoke test (demographics, simplest pipeline) ------------------------

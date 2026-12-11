@@ -106,6 +106,8 @@ open-ended and must not be read as exactly four infections.
 """
 
 FIRST_INFECTION_DATE_COLUMN: str = "d_co2_h4"
+SECOND_INFECTION_DATE_COLUMN: str = "d_co2_h5"
+"""Date of the second infection; absent from deliveries before it was asked."""
 INFECTION_DATE_EPOCH: pd.Timestamp = pd.Timestamp("2019-12-01")
 """December 2019, the questionnaire's own pre-pandemic reference month."""
 
@@ -139,9 +141,9 @@ def _care_level(df: DataFrame) -> pd.Series:
     return level.mask(unknown.fillna(False), pd.NA)
 
 
-def _first_infection_months(df: DataFrame) -> pd.Series:
-    """Months from December 2019 to the first reported infection."""
-    dates = pd.to_datetime(df[FIRST_INFECTION_DATE_COLUMN], errors="coerce")
+def _infection_months(df: DataFrame, column: str) -> pd.Series:
+    """Months from December 2019 to the infection dated in ``column``."""
+    dates = pd.to_datetime(df[column], errors="coerce")
     dated = dates.where(dates.dt.year >= MIN_PLAUSIBLE_INFECTION_YEAR)
     months = (dated.dt.year - INFECTION_DATE_EPOCH.year) * 12 + (
         dated.dt.month - INFECTION_DATE_EPOCH.month
@@ -198,7 +200,11 @@ def _extract_acute_infection(df: DataFrame) -> DataFrame:
     count = pd.to_numeric(df[INFECTION_COUNT_COLUMN], errors="coerce")
     r["n_infections"] = count.where(count.isin(INFECTION_COUNT_CODES)).astype("Int8")
 
-    r["first_infection_months"] = _first_infection_months(df)
+    r["first_infection_months"] = _infection_months(df, FIRST_INFECTION_DATE_COLUMN)
+    if SECOND_INFECTION_DATE_COLUMN in df.columns:
+        r["second_infection_months"] = _infection_months(
+            df, SECOND_INFECTION_DATE_COLUMN
+        )
 
     r = _replace_nako_missing(r)
 

@@ -1,12 +1,12 @@
 """MRI block ablation: paper constants from the primary run's block ablation.
 
-The single-modality ablation masks one atlas at a time. With six correlated
-atlases that is the weakest available test of the MRI null, because the other
-five keep carrying the same information. The pipeline therefore also removes
-all six at once inside every outer fold, in two variants: masked with NaN
-under the fold's own meta-learner, and with the meta-learner retrained on the
-nine remaining columns (``_block_ablation_oos`` in ``orchestration.py``,
-DECISIONS §2.32). The retrained variant is the pre-specified test; the masked
+The single-modality ablation masks one MRI block at a time. With correlated
+blocks that is the weakest available test of the MRI null, because the others
+keep carrying much of the same information. The pipeline therefore also
+removes all of them at once inside every outer fold, in two variants: masked
+with NaN under the fold's own meta-learner, and with the meta-learner
+retrained on the nine remaining columns (``_block_ablation_oos`` in ``orchestration.py``,
+DECISIONS §2.32). The retrained variant is the test; the masked
 variant is reported next to it as the contrast that shows what masking alone
 would have missed.
 
@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +45,9 @@ import pandas as pd
 from rich.console import Console
 from rich.logging import RichHandler
 from rich.table import Table
+from sklearn.metrics import average_precision_score, roc_auc_score
 
+from pcc_analysis._provenance import write_output_provenance
 from pcc_analysis.config import get_paper_constants_dir, get_results_dir
 
 console = Console()
@@ -55,7 +58,7 @@ BLOCK = "mri"
 others, which this script ignores."""
 
 MARGIN = 0.03
-"""Pre-specified equivalence margin on ROC-AUC and PR-AUC alike.
+"""Equivalence margin on ROC-AUC and PR-AUC alike.
 
 Fixed on 2026-09-15, before the run that produces the numbers. The ROC-AUC
 value is the manuscript's existing transportability margin
@@ -82,6 +85,49 @@ def _verdict(row: dict[str, Any], margin: float) -> str:
         and float(row["delta_pr_ci_hi"]) < margin
     )
     return "Pass" if inside else "Fail"
+
+
+PREDICTION_COLUMNS: dict[str, str] = {
+    "retrained": "y_mri_retrained",
+    "masked": "y_mri_masked",
+}
+
+
+def fold_mean_deltas(run_dir: Path) -> dict[str, dict[str, float]]:
+    """Mean over outer folds of the within-fold delta, full minus variant.
+
+    The pooled delta ranks predictions of ten different fold models against
+    each other. Masking nine inputs shifts the level of a fold model's
+    scores, and by a different amount in each fold, which lowers the pooled
+    ROC-AUC although no fold ranks its own participants worse. The within-fold
+    delta is free of that shift. Empty for a run that did not keep its
+    held-out predictions.
+    """
+    path = run_dir / "block_ablation_oos_predictions.csv"
+    if not path.exists():
+        logger.warning("%s not found; no within-fold deltas", path)
+        return {}
+    predictions = pd.read_csv(path)
+    deltas: dict[str, dict[str, float]] = {}
+    for variant, column in PREDICTION_COLUMNS.items():
+        roc: list[float] = []
+        pr: list[float] = []
+        for _, fold in predictions.groupby("fold"):
+            truth = fold["y_true"]
+            roc.append(
+                float(roc_auc_score(truth, fold["y_full"]))
+                - float(roc_auc_score(truth, fold[column]))
+            )
+            pr.append(
+                float(average_precision_score(truth, fold["y_full"]))
+                - float(average_precision_score(truth, fold[column]))
+            )
+        deltas[variant] = {
+            "delta_roc": sum(roc) / len(roc),
+            "delta_pr": sum(pr) / len(pr),
+            "n_folds_roc_lower_without": sum(delta > 0 for delta in roc),
+        }
+    return deltas
 
 
 def build_constants(run_dir: Path, block: str = BLOCK) -> dict[str, Any]:
@@ -126,7 +172,13 @@ def build_constants(run_dir: Path, block: str = BLOCK) -> dict[str, Any]:
         }
         for name, row in by_variant.items()
     }
+    retrained = variants["retrained"]
+    smallest_margin = max(
+        abs(bound) for bound in (*retrained["delta_roc_ci"], *retrained["delta_pr_ci"])
+    )
     return {
+        "fold_means": fold_mean_deltas(run_dir),
+        "smallest_margin_containing_intervals": smallest_margin,
         "run_dir": str(run_dir),
         "block": block,
         "n_removed": n_removed.pop(),
@@ -142,6 +194,12 @@ def build_constants(run_dir: Path, block: str = BLOCK) -> dict[str, Any]:
     }
 
 
+def _round_up(value: float, places: int) -> float:
+    """Round away from zero, so that a printed margin still contains its intervals."""
+    scale = 10**places
+    return math.ceil(value * scale - 1e-9) / scale
+
+
 def _p(value: float) -> str:
     return "<0.001" if value < 0.001 else f"{value:.3f}"
 
@@ -155,8 +213,19 @@ def _tex_lines(constants: dict[str, Any]) -> list[str]:
         f"\\newcommand{{\\res{TEX_PREFIX}NRemoved}}{{{constants['n_removed']}}}",
         f"\\newcommand{{\\res{TEX_PREFIX}Margin}}{{{constants['margin']:.2f}}}",
         f"\\newcommand{{\\res{TEX_PREFIX}Verdict}}{{{constants['verdict']}}}",
+        f"\\newcommand{{\\res{TEX_PREFIX}SmallestMargin}}"
+        f"{{{_round_up(constants['smallest_margin_containing_intervals'], 3):.3f}}}",
         "",
     ]
+    for name, entry in constants["fold_means"].items():
+        infix = TEX_PREFIX if name == "retrained" else f"{TEX_PREFIX}Masked"
+        lines.extend(
+            [
+                f"\\newcommand{{\\res{infix}FoldDeltaRoc}}{{{entry['delta_roc']:.4f}}}",
+                f"\\newcommand{{\\res{infix}FoldDeltaPr}}{{{entry['delta_pr']:.4f}}}",
+            ]
+        )
+    lines.append("")
     for name, entry in constants["variants"].items():
         infix = TEX_PREFIX if name == "retrained" else f"{TEX_PREFIX}Masked"
         lines.extend(
@@ -220,18 +289,21 @@ def main() -> None:
     parser.add_argument(
         "--run-dir",
         type=Path,
-        default=get_results_dir() / "runs" / "primary",
+        default=None,
         help="Pipeline run directory carrying block_ablation_oos.csv "
         "(default: the primary run under the configured results directory)",
     )
     args = parser.parse_args()
 
-    constants = build_constants(args.run_dir)
+    # Resolved after parsing, so --help works without a configuration.
+    run_dir = args.run_dir or get_results_dir() / "runs" / "primary"
+    constants = build_constants(run_dir)
     _render(constants)
 
     constants_dir = get_paper_constants_dir()
     json_path = constants_dir / "block_ablation.json"
     json_path.write_text(json.dumps(constants, indent=2))
+    write_output_provenance(json_path)
     tex_path = constants_dir / "block_ablation_tex.tex"
     tex_path.write_text("\n".join(_tex_lines(constants)) + "\n")
     console.print(f"\nWrote {json_path}\n      {tex_path}")

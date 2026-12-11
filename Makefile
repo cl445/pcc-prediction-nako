@@ -31,6 +31,14 @@ PARQUET_SUPPLEMENTARY := \
 # from an actual `--smoke` run rather than editing it from memory -- the run
 # prints what it skipped and what failed, and those two lists are the answer.
 FIXTURE_CANNOT_RUN := persistence_adjustment reporting_style_robustness
+
+# Supplementary analyses that need the real processed data and are not part
+# of the synthetic smoke run.
+NAKO_ONLY_SUPPLEMENTARY := \
+	mri_univariate \
+	mri_brain_age \
+	exposure_definition_sensitivity \
+	olfactory_objective_anchor
 SMOKE_SUPPLEMENTARY := $(filter-out $(FIXTURE_CANNOT_RUN),$(PARQUET_SUPPLEMENTARY))
 
 .PHONY: all analysis analysis-smoke check-paper check-runs data pipeline figures statistics supplementary \
@@ -63,6 +71,8 @@ check-runs:
 # anything is still to be carried over. Pass BEFORE_RUNS_DIR and
 # BEFORE_CONSTANTS_DIR (the pre-rerun snapshots) to tell a stale value from a
 # wrong mapping. Both checks always run, so one report covers both.
+# The manuscript sources are not part of this repository; without them both
+# checks stop with a message that says so.
 BEFORE_ARGS = $(if $(BEFORE_RUNS_DIR),--before-runs-dir $(BEFORE_RUNS_DIR)) \
 	$(if $(BEFORE_CONSTANTS_DIR),--before-constants-dir $(BEFORE_CONSTANTS_DIR))
 check-paper:
@@ -84,7 +94,7 @@ data:
 	uv run python scripts/pipeline/01_process_data.py
 
 pipeline:
-	uv run python scripts/pipeline/02_run_pipeline.py
+	uv run python scripts/pipeline/02_run_pipeline.py --output-dir results/runs/primary
 
 # --results-dir is explicit because the script's own default globs for
 # timestamped pcc_pipeline_* directories, while `make analysis` writes the
@@ -96,9 +106,11 @@ statistics:
 	uv run python scripts/pipeline/05_compute_statistics.py
 
 # Every supplementary analysis that needs no pipeline run directory; see
-# PARQUET_SUPPLEMENTARY at the top of this file.
+# PARQUET_SUPPLEMENTARY and NAKO_ONLY_SUPPLEMENTARY at the top of this file.
+# The analyses that read run directories or the raw export are run by
+# scripts/run_analysis.sh, which is the full workflow.
 supplementary:
-	@for s in $(PARQUET_SUPPLEMENTARY); do \
+	@for s in $(PARQUET_SUPPLEMENTARY) $(NAKO_ONLY_SUPPLEMENTARY); do \
 	    echo "==> $$s"; \
 	    uv run python scripts/supplementary/$$s.py || exit 1; \
 	done

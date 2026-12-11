@@ -23,7 +23,7 @@
 # each is independent and restartable. The two Lean fits on the large cohorts
 # are most of it, because both are fitted on tens of thousands of participants
 # rather than the imaged subsample. Measured end to end on 2026-09-22/23,
-# one machine (akator-ws01, CUDA), stability-selection stage removed:
+# one CUDA workstation, stability-selection stage removed:
 #
 #   lean_pooled 7.5 h   lean_non_mri 6.1 h   neurocog 2.0 h
 #   mixed_controls 1.9 h   primary 1.8 h   split_mh 1.8 h   control 1.5 h
@@ -84,7 +84,7 @@ FIGURES_SKIPPED=()
 # configurations are named as their run directories, so `--only split_mh`
 # reads the same as the directory it writes.
 STEPS="data primary control neurocog mixed_controls no_dml split_mh \
-lean_mri control_lean lean_non_mri lean_pooled transfer figures statistics \
+mri_only mri_only_no_dml lean_mri control_lean lean_non_mri lean_pooled transfer figures statistics \
 supplementary panels"
 
 ONLY=""
@@ -290,7 +290,7 @@ supp_raw_nako() {
 #   control_lean   -> pre-rerun search width on the Lean Stack
 #   lean_non_mri   -> Lean Universal Classifier, non-MRI cohort
 #   lean_pooled    -> Lean Universal Classifier, pooled cohorts
-echo "==> [2/6] Pipeline runs (10 configurations; this is the long part)"
+echo "==> [2/6] Pipeline runs (12 configurations; this is the long part)"
 if should_run primary; then
     $PY scripts/pipeline/02_run_pipeline.py --output-dir "${RUNS}/primary"
 fi
@@ -517,12 +517,26 @@ if should_run split_mh || finished_run "${RUNS}/split_mh"; then
     fi
 fi
 
+# Brain MRI alone: the nine MRI blocks and nothing else, on the sample of the
+# primary run. With orthogonalisation it answers what brain structure predicts
+# beyond age, sex, centre and head size; without, what it predicts at all,
+# which is then mostly what demographics already carry. Both also write the
+# held-out predictions per participant that the subgroup analysis reads.
+if should_run mri_only; then
+    $PY scripts/pipeline/02_run_pipeline.py --stack mri \
+        --output-dir "${RUNS}/mri_only"
+fi
+if should_run mri_only_no_dml; then
+    $PY scripts/pipeline/02_run_pipeline.py --stack mri --no-orthogonalize \
+        --output-dir "${RUNS}/mri_only_no_dml"
+fi
+
 if should_run lean_mri; then
     $PY scripts/pipeline/02_run_pipeline.py --cohort mri --stack lean --output-dir "${RUNS}/lean_mri"
 fi
 
 # The Lean Stack needs its own control, for a reason that is easy to miss:
-# PLAN_FULL_RERUN §2a says the Lean Stack and the §A2a transfer are unchanged,
+# the amendment leaves the Lean Stack and the transfer built on it unchanged,
 # which holds for the features — the amendment joins are gated on the Full
 # Stack — but not for the meta-learner, whose search width is global. All
 # three Lean runs and the transfer built on them therefore move too, and the
@@ -549,6 +563,31 @@ fi
 # is split across two machines, this is the half.
 if should_run lean_pooled; then
     $PY scripts/pipeline/02_run_pipeline.py --cohort mri_plus_non_mri --stack lean --output-dir "${RUNS}/lean_pooled"
+fi
+
+# A base learner that fails is replaced by missing predictions, and a feature
+# that cannot be residualized is kept as it is, so that a run of many hours
+# does not die on one of them. Both are logged. A run that carries either is
+# not the model the manuscript describes, so the workflow stops here, before
+# the transfer, the figures and every analysis that reads a run directory.
+# Only the newest log of each run counts: an earlier attempt in the same
+# directory must not block a run that has since succeeded. The synthetic
+# fixtures are too small for every base learner to fit, which is why the
+# smoke run is exempt.
+if [ "$SMOKE" != 1 ]; then
+    DEGRADED=""
+    for run_dir in "${RUNS}"/*/; do
+        # No log, or no run directory at all, is nothing to refuse.
+        newest=$(ls -t "${run_dir}"pipeline_*.log 2>/dev/null | head -1 || true)
+        if [ -n "$newest" ] && grep -q -E "OoF failed for|Failed to residualize feature" "$newest"; then
+            DEGRADED="${DEGRADED}${newest}"$'\n'
+        fi
+    done
+    if [ -n "$DEGRADED" ]; then
+        echo "ERROR: these runs logged a failed base learner or an unresidualized feature:" >&2
+        printf '%s' "$DEGRADED" >&2
+        exit 1
+    fi
 fi
 
 # --- 3. Transfer validation (lean MRI model -> non-MRI cohort, no refit) ---
@@ -657,8 +696,14 @@ if should_run supplementary; then
     supp scripts/supplementary/symptom_decomposition.py
     supp scripts/supplementary/mh_trajectory_adjustment.py
     supp scripts/supplementary/mri_positive_control.py
+    supp scripts/supplementary/mri_univariate.py
+    supp scripts/supplementary/mri_brain_age.py
+    supp_raw_nako scripts/supplementary/mri_subgroups.py
     supp scripts/supplementary/inclusion_comparison.py
     supp scripts/supplementary/reporting_style_robustness.py
+    supp scripts/supplementary/olfactory_objective_anchor.py
+    supp scripts/supplementary/exposure_definition_sensitivity.py
+    supp_raw_nako scripts/supplementary/outcome_completeness_sensitivity.py
 fi
 
 # --- 6. Supplementary panels that consume the pipeline run directories -----
@@ -675,6 +720,8 @@ if should_run panels; then
     require_run_dir panels "${RUNS}/lean_non_mri" lean_non_mri
     require_run_dir panels "${RUNS}/split_mh" split_mh
     require_run_dir panels "${RUNS}/primary" primary
+    require_run_dir panels "${RUNS}/no_dml" no_dml
+    supp scripts/supplementary/mri_over_demographics.py
     supp scripts/supplementary/transport_panel.py \
         --source-run "${RUNS}/lean_mri" \
         --transfer-run "${RUNS}/transfer_lean_mri_to_non_mri"
@@ -687,6 +734,19 @@ if should_run panels; then
         --run-dir "${RUNS}/split_mh" --primary-run "${RUNS}/primary"
     supp scripts/supplementary/block_ablation.py \
         --run-dir "${RUNS}/primary"
+    # The rows of the manuscript's per-modality tables. Last, because they
+    # read the supplementary constants as well as the runs. Under --smoke the
+    # rows stay in the smoke tree: the default target is the paper checkout.
+    if [ "$SMOKE" = 1 ]; then
+        supp scripts/paper_tables.py --runs-dir "$RUNS" \
+            --output-dir smoke_results/paper/tables/rows
+    else
+        supp scripts/paper_tables.py --runs-dir "$RUNS"
+        # Reads the positive-control constants and two run directories, and
+        # writes into the paper checkout, so it belongs here and not with the
+        # figures step, which runs before the supplementary analyses.
+        $PY scripts/figures/regenerate_mri_positive_control.py
+    fi
 fi
 
 echo ""

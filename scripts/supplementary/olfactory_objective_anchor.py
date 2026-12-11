@@ -9,7 +9,7 @@ outcome can be held against an instrument reading of the same construct,
 which is what this script does.
 
 The contrast is paired. Both outcomes are fitted on the same
-participants, with the same composite baseline-mental-health exposure and
+participants, with the same baseline-mental-health exposure (symptom scales) and
 the same age, sex and centre adjustment as every other sensitivity here,
 so the two odds ratios differ in what is measured and in nothing else. A
 comparison across separate samples would leave open that the samples, not
@@ -73,6 +73,8 @@ from rich.logging import RichHandler
 from rich.table import Table
 from statsmodels.tools.sm_exceptions import PerfectSeparationError
 
+from pcc_analysis._cli import parse_no_arguments
+from pcc_analysis._provenance import write_output_provenance
 from pcc_analysis.config import get_paper_constants_dir, get_processed_dir
 from pcc_analysis.sensitivity import composite_mh_positive
 
@@ -136,6 +138,9 @@ class Panels(TypedDict):
     never_infected: Estimate
     reporter_bias: ReporterBiasPanel | None
     reporter_bias_cold_adjusted: ReporterBiasPanel | None
+    pre_infection_composite: PairedPanel
+    post_infection_composite: PairedPanel
+    never_infected_composite: Estimate
 
 
 # ---------------------------------------------------------------------------
@@ -249,6 +254,37 @@ def _self_reported_smell_loss(frame: pd.DataFrame) -> pd.Series:
 # ---------------------------------------------------------------------------
 # Fitting
 # ---------------------------------------------------------------------------
+def _estimable_sample(
+    y: pd.Series, design: pd.DataFrame
+) -> tuple[pd.Series, pd.DataFrame]:
+    """Leave out centres whose own intercept the sample cannot estimate.
+
+    A centre without an event, or with nothing but events, has an infinite
+    coefficient. Its participants then say nothing about the exposure, and
+    the fit either fails or returns a meaningless standard error. Leaving
+    these participants and their indicator out gives the estimate the full
+    model converges to. In a bootstrap draw this happens to about one draw in
+    ten, which would otherwise be discarded in a way that depends on the
+    outcome. The exposure is never dropped: a sample that cannot estimate it
+    has no odds ratio to report.
+    """
+    events = y.astype(float)
+    keep = pd.Series(data=True, index=design.index)
+    drop = []
+    for column in design.columns:
+        if not column.startswith("c_"):
+            continue
+        members = design[column] == 1
+        if not members.any():
+            drop.append(column)
+            continue
+        n_events = float(events[members].sum())
+        if n_events in (0.0, float(members.sum())):
+            drop.append(column)
+            keep &= ~members
+    return y.loc[keep], design.loc[keep].drop(columns=drop)
+
+
 def _fit_logit(y: pd.Series, design: pd.DataFrame) -> Any | None:
     """Logistic fit, or ``None`` when the model does not identify.
 
@@ -260,6 +296,7 @@ def _fit_logit(y: pd.Series, design: pd.DataFrame) -> Any | None:
     if y.empty or int(y.sum()) == 0:
         logger.warning("No events in a stratum of %d participants", len(y))
         return None
+    y, design = _estimable_sample(y, design)
     try:
         result = sm.Logit(
             y.astype(float),
@@ -298,8 +335,11 @@ def _estimate(y: pd.Series, exposure: pd.Series, conf: pd.DataFrame) -> Estimate
 
 
 def _bootstrap_odds_ratio_ratio(
-    frame: pd.DataFrame, *, resamples: int = BOOTSTRAP_RESAMPLES
-) -> tuple[float, list[float], int] | None:
+    frame: pd.DataFrame,
+    *,
+    include_mini: bool,
+    resamples: int = BOOTSTRAP_RESAMPLES,
+) -> tuple[list[float], int] | None:
     """Percentile interval for self-report OR divided by objective OR.
 
     The two odds ratios come from the same participants, so their
@@ -313,7 +353,7 @@ def _bootstrap_odds_ratio_ratio(
     for _ in range(resamples):
         draw = frame.iloc[rng.choice(index, size=len(index), replace=True)]
         conf = _confounders(draw)
-        exposure = composite_mh_positive(draw)
+        exposure = composite_mh_positive(draw, include_mini=include_mini)
         objective = _estimate(_objective_hyposmia(draw), exposure, conf)
         reported = _estimate(_self_reported_smell_loss(draw), exposure, conf)
         if objective["odds_ratio"] and reported["odds_ratio"]:
@@ -323,7 +363,6 @@ def _bootstrap_odds_ratio_ratio(
         logger.warning("Fewer than half the draws identified; interval withheld")
         return None
     return (
-        float(np.median(ratios)),
         [float(np.percentile(ratios, 2.5)), float(np.percentile(ratios, 97.5))],
         len(ratios),
     )
@@ -332,10 +371,18 @@ def _bootstrap_odds_ratio_ratio(
 # ---------------------------------------------------------------------------
 # Panels
 # ---------------------------------------------------------------------------
-def paired_panel(frame: pd.DataFrame, *, bootstrap: bool) -> PairedPanel:
-    """Both outcomes, same participants, same exposure and adjustment."""
+def paired_panel(
+    frame: pd.DataFrame, *, bootstrap: bool, include_mini: bool = False
+) -> PairedPanel:
+    """Both outcomes, same participants, same exposure and adjustment.
+
+    The sample pools participants with and without the extended examination,
+    and the diagnostic interview was derived for few of the latter. The
+    exposure therefore rests on the two symptom scales; the composite with
+    the interview is the secondary version.
+    """
     conf = _confounders(frame)
-    exposure = composite_mh_positive(frame)
+    exposure = composite_mh_positive(frame, include_mini=include_mini)
     objective = _estimate(_objective_hyposmia(frame), exposure, conf)
     reported = _estimate(_self_reported_smell_loss(frame), exposure, conf)
 
@@ -343,9 +390,12 @@ def paired_panel(frame: pd.DataFrame, *, bootstrap: bool) -> PairedPanel:
     ratio_ci: list[float] | None = None
     draws: int | None = None
     if bootstrap and objective["odds_ratio"] and reported["odds_ratio"]:
-        drawn = _bootstrap_odds_ratio_ratio(frame)
+        # The point estimate is the ratio in the sample itself; the bootstrap
+        # supplies only its interval.
+        ratio = reported["odds_ratio"] / objective["odds_ratio"]
+        drawn = _bootstrap_odds_ratio_ratio(frame, include_mini=include_mini)
         if drawn is not None:
-            ratio, ratio_ci, draws = drawn
+            ratio_ci, draws = drawn
 
     return {
         "n": len(frame),
@@ -406,12 +456,16 @@ def reporter_bias_panel(
     }
 
 
-def never_infected_reference(frame: pd.DataFrame) -> Estimate:
+def never_infected_reference(
+    frame: pd.DataFrame, *, include_mini: bool = False
+) -> Estimate:
     """Baseline MH against objective hyposmia among the never-infected."""
     sample = _without_cold_on_test_day(frame.loc[frame["had_covid"] == 0].copy())
     sample = sample.dropna(subset=["olf_hyposmia_flag"])
     return _estimate(
-        _objective_hyposmia(sample), composite_mh_positive(sample), _confounders(sample)
+        _objective_hyposmia(sample),
+        composite_mh_positive(sample, include_mini=include_mini),
+        _confounders(sample),
     )
 
 
@@ -481,7 +535,31 @@ def _tex_constants(panels: Panels) -> str:
     emit("resOlfObjPreOrObjective", pre["objective_hyposmia"])
     emit("resOlfObjPreOrSelfReport", pre["self_reported_smell_loss"])
     emit("resOlfObjPostOrObjective", post["objective_hyposmia"])
+    emit("resOlfObjPostOrSelfReport", post["self_reported_smell_loss"])
     emit("resOlfObjNeverInfOr", never)
+    composite = panels["pre_infection_composite"]
+    emit("resOlfObjCompPreOrObjective", composite["objective_hyposmia"])
+    emit("resOlfObjCompPreOrSelfReport", composite["self_reported_smell_loss"])
+    emit(
+        "resOlfObjCompPostOrObjective",
+        panels["post_infection_composite"]["objective_hyposmia"],
+    )
+    emit(
+        "resOlfObjCompPostOrSelfReport",
+        panels["post_infection_composite"]["self_reported_smell_loss"],
+    )
+    emit("resOlfObjCompNeverInfOr", panels["never_infected_composite"])
+    if composite["odds_ratio_ratio"] is not None and composite["odds_ratio_ratio_ci"]:
+        lo, hi = composite["odds_ratio_ratio_ci"]
+        lines += [
+            f"\\newcommand{{\\resOlfObjCompRatio}}{{{composite['odds_ratio_ratio']:.2f}}}",
+            f"\\newcommand{{\\resOlfObjCompRatiolo}}{{{lo:.2f}}}",
+            f"\\newcommand{{\\resOlfObjCompRatiohi}}{{{hi:.2f}}}",
+        ]
+    if pre["bootstrap_draws_identified"] is not None:
+        lines.append(
+            f"\\newcommand{{\\resOlfObjDraws}}{{{pre['bootstrap_draws_identified']}}}"
+        )
 
     lines.append(
         "\\newcommand{\\resOlfObjPreHyposmiaPct}"
@@ -513,6 +591,7 @@ def _tex_constants(panels: Panels) -> str:
 
 
 def main() -> None:
+    parse_no_arguments(__doc__)
     logging.basicConfig(
         level=logging.INFO,
         format="%(message)s",
@@ -543,6 +622,11 @@ def main() -> None:
             pre.dropna(subset=["olf_cold_recent"]),
             extra_covariates=("olf_cold_recent",),
         ),
+        "pre_infection_composite": paired_panel(pre, bootstrap=True, include_mini=True),
+        "post_infection_composite": paired_panel(
+            post, bootstrap=False, include_mini=True
+        ),
+        "never_infected_composite": never_infected_reference(frame, include_mini=True),
     }
 
     summary = {
@@ -553,9 +637,11 @@ def main() -> None:
             "post-infection loss of smell, same exposure and same adjustment."
         ),
         "exposure_definition": (
-            "Composite baseline mental-health positivity: PHQ-9 sum >= 10 "
-            "OR GAD-7 sum >= 10 OR MINI major depression == 1 "
-            "(missing components treated as non-positive)."
+            "Baseline mental-health positivity on the two symptom scales: "
+            "PHQ-9 sum >= 10 OR GAD-7 sum >= 10 (missing components treated "
+            "as non-positive). The panels with the suffix _composite add "
+            "MINI major depression == 1, which is ascertained unevenly in "
+            "this pooled sample."
         ),
         "caveat": (
             "The examination year is reconstructed to the calendar year "
@@ -573,6 +659,7 @@ def main() -> None:
     out_dir = get_paper_constants_dir()
     out_path = out_dir / "olfactory_objective_anchor.json"
     out_path.write_text(json.dumps(summary, indent=2))
+    write_output_provenance(out_path)
     tex_path = out_dir / "olfactory_objective_anchor_tex.tex"
     tex_path.write_text(_tex_constants(panels))
 

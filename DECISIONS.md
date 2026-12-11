@@ -435,17 +435,16 @@ and buys no stability in hyperparameter selection. The outer change costs about
 
 ---
 
-### 2.4 Fourteen base learners, not nine
+### 2.4 Eighteen base learners, not ten
 
-**Decision:** The architecture has 14 base learners: 9 modality groups, with
-brain MRI contributing six of them.
+**Decision:** The architecture has 18 base learners: 10 modality groups, with
+brain MRI contributing nine of them.
 
-**Rationale:** MRI is one modality group, but each of the six atlases
-(Desikan-Killiany, Destrieux, Julich, subcortical, Yeo networks, cerebellar)
-has its own base learner with its own pipeline. Counting modality groups gives
-nine and describes something other than what is fitted.
+**Rationale:** MRI is one modality group, but each of the nine MRI blocks
+(§2.35) has its own base learner with its own pipeline. Counting modality
+groups gives ten and describes something other than what is fitted.
 
-**Where:** `modality_pipelines.py`
+**Where:** `modality_pipelines.py`, `mri_blocks.py`
 
 ---
 
@@ -556,24 +555,26 @@ both modes align to), `tests/test_data_manager.py`
 
 ### 2.10 One definition of "has MRI"
 
-**Decision:** `05_compute_statistics.py` determines `has_mri` from presence in
-any of the six atlas parquets — the same definition
-`data_manager._mri_participant_ids` uses to select the cohort. The extra
-condition "and at least one non-missing value" is gone.
+**Decision:** A participant has MRI if they have at least one value in at
+least one MRI block. `05_compute_statistics.py` and
+`data_manager._mri_participant_ids` both read this from the block parquets,
+each of which keeps only participants with data in that block.
 
-**Rationale:** There were two definitions, two apart. The pipeline trained on
-19,242 participants while the descriptive tables described 19,240, and a
-participant-flow figure that subtracts one from the other does not add up. The
-two participants in the difference carry a completely empty row in the
-Desikan and Yeo parquets: they are in the analytic sample and drop out later, at
-the modality-readiness cut, not at cohort selection.
+**Rationale:** There used to be two definitions, a few participants apart. A few
+participants carried a row in the Desikan and Yeo parquets with every value
+missing; the pipeline counted them as MRI participants (19,242) and the
+descriptive tables did not (19,240). An earlier version of this section
+resolved the difference by counting them in everywhere. They have no usable
+MRI measurement, so since §2.35 they are counted out everywhere: the cleaning
+dropped empty rows per export rather than per block, which is how the empty
+rows survived.
 
-**What this changes:** descriptive tables now run on N = 8,464 rather than
-8,462 — the same sample the models are fitted on. Table 1 gains two
-participants, and the MRI participation table reads 19,242/98,219 instead of
-19,240/98,221. No reported percentage moves by more than one decimal place.
+**What this changes:** the MRI cohort is 19,240 and the analytic sample
+8,462 (was 8,464); these participants move to the cohort without MRI
+(41,404, was 41,402). The cross-validation sample stays 8,461.
 
-**Where:** `scripts/pipeline/05_compute_statistics.py`
+**Where:** `src/pcc_analysis/data_processing/mri.py`,
+`scripts/pipeline/05_compute_statistics.py`
 
 ---
 
@@ -1198,50 +1199,44 @@ Left alone: `publish` as a verb meaning "emit" (`fit and publish a model`,
 `scripts/supplementary/evalue.py`, `data_manager.py`, `orchestration.py`,
 `_provenance.py`, `Makefile`, `README.md`, and the corresponding tests
 
-### 2.30 The transfer intercept CI is stratified, and that is the wrong scheme
+### 2.30 The transfer calibration CIs are resampled unstratified, 100 000 times
 
-**Decision:** The reported calibration intercept CI stays as the pipeline
-computes it for now, and no downstream text quotes the size of the gap to the
-equivalence band. `_bootstrap_target_calibration` should resample unstratified
-for the intercept and raise `CALIB_BOOTSTRAP_ITERATIONS` before those numbers
-are reported anywhere final.
+**Decision:** `_bootstrap_target_calibration` resamples the target cohort
+unstratified and `CALIB_BOOTSTRAP_ITERATIONS` is 100 000.
+`scripts/recompute_transfer_calibration.py` rewrote the calibration entries of
+the stored transfer run (2026-10-06) after reproducing its stratified
+1000-draw intervals bit for bit; the model was not reapplied.
 
 **Rationale:** two separate problems surfaced when the reported bound was
 checked against its own precision.
 
-The bound is the 97.5th percentile of `CALIB_BOOTSTRAP_ITERATIONS` = 1000
-draws. On the transfer run it lands at 0.05021 against a band top of 0.05.
-Repeating the same bootstrap under 100 seeds puts that bound between 0.0469
-and 0.0529, a Monte-Carlo SD of 0.0014 and roughly seven times the 0.0002 gap
-the manuscript used to report; 46 of the 100 seeds pass. A boundary decision
-at B = 1000 is therefore not reproducible, and a gap of that size is not a
-quantity, it is simulation noise.
+The scheme. Resampling positives among positives and negatives among
+negatives holds the observed outcome prevalence fixed. But with a slope near 1
+the calibration intercept is approximately logit(observed prevalence) minus
+the mean predicted logit, so stratification removes part of the very
+variability the interval expresses. On the 2026-09-29 transfer predictions the
+stratified interval ends at +0.044, the unstratified one and the model-based
+Wald interval near +0.050 and +0.051. §2.14 and §2.31 make the same trade for
+average precision.
 
-The scheme is the deeper issue. Resampling positives among positives and
-negatives among negatives holds the observed outcome prevalence fixed. But
-with a slope near 1 the calibration intercept is approximately
-logit(observed prevalence) minus the mean predicted logit, so stratification
-removes part of the very variability the interval expresses. Measured on the
-same predictions: stratified [-0.019, +0.0504], unstratified
-[-0.026, +0.0563], model-based Wald [-0.026, +0.0563]. The last two agree to
-four decimals, as they should, and both are about 18 % wider.
-
-**Why the current output is still usable:** the narrower interval makes a PASS
-*easier*, and the sub-test fails anyway. The reported result therefore does not
-flatter the transfer, and the two-of-three verdict holds under all three
-methods. What is not defensible is quoting the 0.0002 overshoot as a quantity:
-it invites the opposite reading and it rests on a seed.
+The precision. At 1000 draws the upper percentile moves with the seed by
+about 0.0014, at 10 000 by about 0.0006. The bound now sits on the band edge
+(0.05), so at those sizes the verdict was a property of the seed. At 100 000
+draws ten consecutive blocks of 10 000 gave upper limits from 0.0488 to 0.0508
+and the pooled limit 0.0499; the remaining Monte-Carlo error is below 0.0002.
+That does not make the verdict meaningful at the fourth decimal. The text
+therefore reports the limit as lying on the edge of the band, not as a pass
+or a failure.
 
 The slope CI is unaffected in practice: the slope is not prevalence-facing.
 
-**The same scheme, elsewhere:** §2.14 records the identical trade for the
-bootstrap intervals in `evaluation.py`. There, average precision is
-prevalence-facing and is resampled unstratified for exactly this reason, while
-ROC-AUC is invariant and is not. The calibration intercept belongs on the
-unstratified side too.
+**Cost:** about eight minutes of single-threaded logistic fits in
+`03_apply_transfer.py`.
 
 **Where:** `scripts/pipeline/03_apply_transfer.py`
-(`_bootstrap_target_calibration`, `CALIB_BOOTSTRAP_ITERATIONS`)
+(`_bootstrap_target_calibration`, `CALIB_BOOTSTRAP_ITERATIONS`),
+`scripts/recompute_transfer_calibration.py`,
+`scripts/supplementary/transfer_intercept_sensitivity.py`
 
 ### 2.31 ROC-AUC is resampled stratified, average precision is not
 
@@ -1278,8 +1273,7 @@ makes the resulting diff attributable to the one thing that changed.
 transfer calibration intercept, where stratification suppresses the variation
 of the prevalence-facing quantity itself. This entry generalises it to average
 precision. The transfer calibration bootstrap in
-`scripts/pipeline/03_apply_transfer.py` is deliberately *not* changed yet;
-§2.30 records why and what it would cost.
+`scripts/pipeline/03_apply_transfer.py` followed on 2026-10-06 (§2.30).
 
 **Downstream:** anything quoting these intervals carries the widened ones, and
 any Methods sentence or table caption saying "stratified bootstrap" has to say
@@ -1471,8 +1465,8 @@ decimal, because a split threshold in a boosted tree either falls on one side
 of such a value or the other.
 
 **What the re-run of 2026-09-22 shows.** The primary configuration, same data
-(fingerprint `06c131e97f8d475b`), re-run on ws01 against the 2026-08-14 run on
-ws02:
+(fingerprint `06c131e97f8d475b`), re-run on one workstation against the 2026-08-14 run on
+another:
 
 - The six MRI atlases, cardiovascular and lung function — every modality that
   never carried the stage — are bit-identical in all ten folds. The two
@@ -1496,7 +1490,7 @@ against the published run is not available and, per the above, was never
 available; the re-run establishes the size of the difference instead.
 
 **Why the re-runs are stamped dirty.** All eleven runs of 2026-09-22/23
-record commit `0b623f2` with `dirty: true`. The checkout on ws01 differed from
+record commit `0b623f2` with `dirty: true`. The checkout on that workstation differed from
 that commit only by four untracked log files (`queue.log`,
 `rerun_primary.log`, `rerun_no_dml.log`, `rerun_rest.log`), which the re-run's
 own shell redirects wrote while the runs were going. `git status --porcelain`
@@ -1597,5 +1591,267 @@ corrected raw-to-column mapping.
 column); `src/pcc_analysis/modality_pipelines.py` (`SES_LOG_COLUMNS`);
 `scripts/pipeline/05_compute_statistics.py` (table label);
 `docs/preprocessing.md`; `tests/test_preprocessing.py`,
-`tests/test_variable_mapping.py`. Plan and audit:
-`../PLAN_VARIABLE_MAPPING.md` (umbrella).
+`tests/test_variable_mapping.py`.
+
+---
+
+### 2.35 The MRI blocks are the NAKO's nine datasets, assigned by its dictionary (2026-11-18)
+
+**Decision:** Each derived neuro-MRI dataset the NAKO delivers is one block:
+cortical thickness, surface area and cortical volume under Desikan-Killiany
+and the aseg segmentation (FreeSurfer 7.1); grey-matter volume under
+Desikan-Killiany, Destrieux, Schaefer 100 and JulichBrain (CAT12.8); and
+white-matter lesion number and volume (FSL-BIANCA). Which variable belongs to
+which block is read from the NAKO data dictionary and stored in
+`data_processing/mri_variables.csv`. The list of blocks, their labels and
+their order live in `mri_blocks.py` and nowhere else.
+
+**What was wrong:** The six "atlases" were assigned by substring matching on
+variable names, and the names did not mean what the code took them to mean.
+- "Subcortical" (186 features), "Cerebellar" (12) and "Julich" (50) were all
+  JulichBrain grey-matter areas, split by letter patterns. The first held
+  mostly cortical areas and no white matter, the second the deep cerebellar
+  nuclei and the cholinergic basal forebrain and no cerebellar lobules.
+- "Yeo networks" was 96 of the 100 Schaefer parcels; the four without a
+  network tag in their name were left out.
+- "Destrieux" held the 150 Destrieux parcels and, because the prefix matched,
+  35 segmentation volumes and two surface-defect counts.
+- Cortical thickness, surface area, the CAT12 Desikan volumes, the global and
+  midline segmentation volumes and the lesion measures entered no model.
+- All volumes were described as FreeSurfer output. JulichBrain, Schaefer,
+  Destrieux and one of the two Desikan sets come from CAT12.
+
+**Further changes that follow:**
+- Negative values are set to missing (-4 and -1 are failure codes that appear,
+  mostly in cortical thickness, without the missingness marker).
+- A block keeps only participants with data in it, and every block is laid out
+  over all participants with any MRI block. A participant without one block
+  stays in the sample and that block reaches the meta-learner as missing. The
+  intersection would otherwise have dropped about 0.4 % of the sample for one
+  failed reconstruction. The intracranial volume is joined only where the
+  block has data, because a row holding nothing else would not count as
+  missing and would be imputed.
+- PCA applies to every block with more than 20 features, decided by the
+  feature count rather than by a list of names. The lesion block is
+  log-transformed.
+- The intracranial volume, its two ratios, the mask volume, the three
+  surface-defect counts and the two "unknown region" volumes enter no block.
+
+**Why one block per dataset:** it is the cohort's own partition, so it needs
+no judgement of ours about which variables belong together, and it keeps
+measure and tool apart: a block mixing thickness with volume, or FreeSurfer
+with CAT12, could not be named in a table.
+
+**Guard against a repeat:** `tests/test_mri_blocks.py` pins the feature count
+of each block and that no variable is in two.
+
+**Where:** `src/pcc_analysis/mri_blocks.py`,
+`src/pcc_analysis/data_processing/mri.py`, `mri_variables.csv`,
+`scripts/build_mri_variable_map.py`, `data_manager.py`,
+`modality_pipelines.py`; the figure, statistics and check scripts and the
+smoke generator import the block list.
+
+---
+
+### 2.36 A negative MINI screen is a negative diagnosis (2026-11-18)
+
+**Decision:** `mini_major_depression` is 0 for participants who screened
+negative on the MINI. Screen-positive participants without a derived
+diagnosis stay missing. The Lean stack does not use the diagnosis.
+
+**Rationale:** The NAKO derives the diagnosis only for participants who
+screen positive and codes all others as not assessable. Kept as missing, the
+diagnosis was absent for about 80 % of the sample, the 50 % missingness rule
+removed it in every fit, and the only MINI information in the model was the
+screening item, while the manuscript listed the depression module as a
+predictor. A participant who denies both screening questions cannot meet the
+criteria, so the value is known.
+
+**Why not in the Lean stack:** the diagnostic module was administered almost
+only to participants of the extended examination. After the recode the
+diagnosis is missing for 2 % of the cohort with MRI and for 23 % of the
+cohort without, where most screen-positive participants were never asked. A
+transported model would meet a differently measured predictor. The Lean
+stack therefore stays exactly as it was (`LEAN_WITHHELD_MENTAL_HEALTH_COLUMNS`).
+
+**Also corrected:** `a_emo_mini_dxmdd_imp` is the diagnosis with the
+impairment criterion added, not an imputed diagnosis; the column is now
+`mini_major_depression_impaired`. It stays out of the model as before.
+
+**Not changed:** the composite exposure of the association analyses counted a
+missing diagnosis as negative already, so those estimates do not move.
+
+**Where:** `src/pcc_analysis/data_processing/mental_health.py`,
+`data_manager.py`, `preprocessing.py`
+
+---
+
+### 2.37 Every script parses its command line before it does anything (2026-11-18)
+
+**Decision:** A script that takes no arguments calls
+`pcc_analysis._cli.parse_no_arguments(__doc__)` first: `--help` prints the
+docstring and exits, anything else is an error. `01_process_data.py` has
+`--list` and `--only`.
+
+**Rationale:** Twenty scripts ignored their command line, so `--help` started
+the run. For `01_process_data.py` that means rewriting every parquet in
+`data/processed/`, which happened more than once.
+
+**Guard against a repeat:** `tests/test_script_help.py` runs every script
+under `scripts/` with `--help` and with an unknown option.
+
+**Where:** `src/pcc_analysis/_cli.py`, all scripts,
+`data_processing/orchestrator.py` (`PROCESSOR_NAMES`, `only`)
+
+---
+
+### 2.38 The composite exposure refuses a frame without the MINI column (2026-11-18)
+
+**Decision:** `composite_mh_positive` raises when the MINI column is absent,
+unless the scale-only indicator is asked for with `include_mini=False`.
+Association scripts read the exposure from the mental-health parquet
+(`baseline_mental_health`), not from the model stack they loaded.
+
+**Rationale:** The column was optional. Once the Lean stack withheld the MINI
+diagnosis from its predictors (§2.36), the pooled acute-course analysis, which
+loads its sample through the Lean stack, would have computed the scale-only
+indicator and reported it as the composite. Nothing would have failed.
+
+**Three analyses added with it:**
+- `exposure_definition_sensitivity.py` refits the association and the three
+  acute-course interactions with the exposure defined by PHQ-9 and GAD-7
+  alone. Of the exposed in the MRI cohort, 64 % are exposed through the MINI
+  only, against 24 % in the cohort without MRI.
+- `outcome_completeness_sensitivity.py` counts the participants excluded for
+  answering fewer than 80 % of the symptom items whose affirmed items alone
+  exceed the PCC cut-off, and refits the association with them as cases.
+- `transfer_intercept_sensitivity.py` also reports calibration-in-the-large
+  with the slope held at one. The transfer criterion uses the intercept of a
+  recalibration model with a free slope, which is a different quantity.
+- `mri_positive_control.py` adds a control through the PCC pipeline itself
+  (obesity and current smoking as labels), next to age and sex from the
+  unadjusted features.
+
+**Where:** `src/pcc_analysis/sensitivity.py`, `scripts/supplementary/`,
+`data_processing/pcc_outcome.py` (`blank_incomplete`)
+
+### 2.39 The surface-area block holds one hemisphere, because the delivery repeats it (2026-12-09)
+
+**Decision:** The 35 right-hemisphere surface-area variables
+(`ma_n_r_*_sa`, 34 regions and the total) enter no block. The surface-area
+block has 35 features instead of 70, the model 797 instead of 832.
+`process_mri1` fails if a later delivery carries right-hemisphere values
+that differ from the left.
+
+**Rationale:** In `export_baseline_mrt1.csv` every right-hemisphere
+surface-area variable equals its left-hemisphere counterpart in all 117 461
+rows. Thickness and volume of the same parcellation differ between the
+hemispheres, so one hemisphere's area was written under both names. Which
+one cannot be told from the data. Kept, the duplicates double the weight of
+each region in the block's principal components and count 35 tests twice in
+the per-feature analysis; the two "global" rows for left and right surface
+area were one result printed twice.
+
+**Where:** `mri_blocks.exclusion_reason`, `data_processing/mri.py`
+(`_check_surface_area_is_duplicated`), `data_processing/mri_variables.csv`
+
+### 2.40 The per-feature MRI associations are repeated with double machine learning (2026-12-09)
+
+**Decision:** `mri_univariate.py` estimates every association a second time
+after removing age, sex, centre and intracranial volume from the feature and
+from the outcome by gradient boosting, out of fold, with the settings of the
+pipeline's orthogonaliser. For the global measures it also reports the share
+of variance the covariates explain and the odds ratio per standard deviation
+of what they leave.
+
+**Rationale:** The parametric model (cubic age by sex, centre, intracranial
+volume) could leave covariate signal in a feature that the prediction
+pipeline removes. It does not: the two sets of test statistics agree closely
+and the same features pass. The second quantity matters more. The covariates
+explain about four fifths of cortical volume, so an odds ratio per standard
+deviation of the whole feature describes a contrast that hardly occurs
+between people of the same age, sex and head size.
+
+**Where:** `scripts/supplementary/mri_univariate.py` (`DoubleMl`)
+
+### 2.41 The transfer verdict depends on which meta-learner the search picks (2026-12-09)
+
+**Finding:** The rerun of 2026-11-18 moved the transfer's calibration slope
+from 1.03 to 1.08 and its intercept from 0.010 to 0.041, and the intercept
+criterion is no longer met. The base learners are unchanged (their target
+predictions correlate above 0.998 between the two runs). The meta-learner of
+the earlier run applied to the base learners of the new one restores the
+earlier calibration. The search chose other meta-learner hyperparameters on
+a slightly smaller cohort; both settings win outer folds in both
+runs. The Lean stack does not contain the MINI diagnosis (§2.36), so that
+recoding is not involved.
+
+**Decision:** The transfer is reported as it came out, without a refit.
+`transfer_refit_spread.py` applies every stored fit of the Lean model to the
+current target cohort and reports the spread, so the supplement can say how
+much of the verdict is the choice of one fit.
+
+**Where:** `scripts/supplementary/transfer_refit_spread.py`
+
+### 2.42 Duplicated surface columns do not change the orthogonalised runs; one machine for the MRI runs (2026-12-10)
+
+**Finding:** The eight MRI runs were repeated with one hemisphere of surface
+area (§2.39). Every run with orthogonalisation reproduced the run of
+2026-11-18 exactly: the surface block passes through a PCA, in which exact
+duplicates collapse. The run without orthogonalisation differed in the third
+decimal place when it was fitted on the second workstation, in modalities
+that contain no MRI, and reproduced exactly on the first. The difference is
+the graphics processor, not the data.
+
+**Decision:** All eight MRI runs are taken from the first workstation. The
+paper states that a repeat on the same machine is exact and that another
+graphics processor moves the run without orthogonalisation in the third
+decimal place.
+
+**Where:** `results/runs/`, `results/crosscheck_2026-12-10/`
+
+### 2.43 Brain-age gap as a single summary of brain structure (2026-12-10)
+
+**Why:** Reduced neural reserve is one reading of a structural first hit,
+and its usual summary is the brain-age gap. The per-feature analysis (§2.40)
+does not test it.
+
+**Decision:** Brain age is predicted out of fold by ridge regression from
+all MRI features. The gap is related to PCC and to the neurocognitive
+subtype with the covariates of the per-feature analysis (age enters as a
+cubic by sex, which removes the dependence of the gap on age), by double
+machine learning, and with baseline mental health, body mass index,
+education and smoking added. The analysis was added after all other results
+were known and is reported as such.
+
+**Result:** Odds ratio 1.06 per SD (1.01 to 1.12) for PCC and 1.09 (1.03 to
+1.16) for the subtype; 1.03 and 1.04 with the health covariates, both
+intervals including one. ROC-AUC of the gap alone 0.514.
+
+**Where:** `scripts/supplementary/mri_brain_age.py`
+
+### 2.44 Corrections after an independent review of code and manuscripts (2026-12-11)
+
+The prediction pipeline and its main numbers are unaffected. The corrections below concern the analyses outside the pipeline.
+
+- **Age adjustment of the MRI associations.** `flexible_confounders` carried age and age squared in interaction with sex but not age cubed, while the text describes a cubic that may differ by sex. The term is added. The odds ratios of the global measures in the base model are unchanged to two decimals (cortical grey-matter volume 0.84); a few interval limits and adjusted estimates move by one in the second decimal, p-values in the third, and the omnibus statistics slightly (p for the count of nominal features .009 to .008). The brain-age analysis uses the same design and moves in the third decimal.
+- **Standard error over cross-fits.** The median over five cross-fits now carries the scatter between them, `se² = median(se_i² + (θ_i − θ_median)²)`, for the partially linear coefficient and for the log odds ratio. Before, the standard errors were medianed on their own. Every test statistic shrinks or stays (ratio 0.78 to 1.00 over the 793 features, no change of sign), and the count of nominally significant features under double machine learning moves from 158 to 155.
+- **Same-sample references.** A model with additional covariates loses the participants without them. The comparison model is now refitted on the same participants wherever a shrinkage or an attenuation is reported: trajectory and persistence adjustment (shrinkage 54.3 % on 7,722 participants; it was 55.4 % against the full sample), health-adjusted MRI associations and brain-age gap. `smoking_adjustment.py` already did this.
+- **Combination of the nine MRI blocks.** The MRI-only stack has a calibration slope of −1.16 and a ROC-AUC of 0.489, below several of its inputs: a meta-learner fitted to nine inputs near chance fits noise. `mri_subgroups.py` therefore also scores the unweighted mean of the nine base-learner predictions, which has no parameters (0.517; 0.503 to 0.531). The stack stays in the supplement as what it is. `mri_positive_control.py` scores the same mean for obesity and smoking, so the control covers the step from single blocks to their combination. It does not cover the meta-learner.
+- **Masked block ablation.** The pooled loss of ROC-AUC when the nine blocks are masked (0.008) does not appear within folds (mean of per-fold differences −0.002). Masking nine inputs shifts the level of each fold model's scores, and by a different amount per fold, which costs discrimination only after concatenation. `block_ablation.py` now reports the within-fold means next to the pooled deltas. The retrained variant, which is the test, is unaffected. The single-modality masking table has the same construction; the pipeline stores no per-fold predictions for it, so the text describes it as pooled.
+- **Reinfection.** The outcome refers to months 4 to 12 after the first infection. The effect-modification analysis counted every reported reinfection, although 2,513 of the 6,621 reinfections in the survey lay more than twelve months after the first infection (2,087 of 5,715 in the pooled analytic sample). `acute_infection.py` now extracts the date of the second infection (`d_co2_h5`, data handbook 12.7.3.89), and `reinfected` means a second infection one to twelve calendar months after the first; `reinfected_any` keeps the old definition for comparison. A reinfection without a usable date, or dated before or in the month of the first infection, is missing, so the reinfection model runs on slightly fewer participants than the others. Dates are known to the month, so the window covers real intervals of up to just under thirteen months.
+- **Exposure of the olfactory panel.** The panel pools participants with and without the extended examination, and the MINI diagnosis is known for four in five of them. Following the rule for pooled analyses, its exposure is now the two symptom scales, with the composite reported next to it. Among the never-infected the scale-based exposure is weakly related to measured hyposmia (1.19; 1.05 to 1.35), which the composite was not (1.06). The ratio of the two odds ratios is now the ratio in the sample; the bootstrap supplies its interval only. A bootstrap draw in which a study centre has no participant, no event or only events used to fail and was discarded, about one draw in ten and not at random; the participants of such a centre are now left out of that fit, which gives the estimate the full model converges to. The estimates in the sample itself are unchanged, and all 1,000 draws count.
+- **Table 1.** A binary row was tested over all raw codes of its column, so the p-value did not belong to the two percentages printed next to it. `compare_groups_binary` tests the displayed dichotomy (employment: 0.52 instead of 0.10).
+- **Controls.** `load_pipeline_data` now drops a non-case whose routing answer is neither yes nor no, instead of relying on the data to contain none. The samples are unchanged.
+- **Provenance.** `collect_provenance` asked for the version of a package name that does not exist, so the field was always empty.
+- **Transfer bands.** Captions and comments called the equivalence bands literature-standard. The calibration measures are; the bands are this study's own convention.
+
+### 2.45 Brain MRI over demographics, with and without orthogonalization (2026-12-11)
+
+**Decision:** `mri_over_demographics.py` compares two logistic combinations of held-out base-learner predictions: demographics alone, and demographics with the unweighted mean of the nine MRI predictions. Each combination is fitted on nine outer folds and scored on the tenth. It runs on the primary run and on the run without orthogonalization.
+
+**Rationale:** The primary design removes age, sex, centre and intracranial volume from the imaging features, and its ablation shows what the meta-learner uses. A meta-learner that does poorly on inputs near chance (2.44) cannot show what the images carry, and a vulnerability aligned with age or head size is removed by design. The comparison asks the question with neither.
+
+**Result:** With the orthogonalized features the ROC-AUC moves from 0.578 to 0.581 (difference 0.002; −0.002 to 0.006). Without orthogonalization it moves from 0.578 to 0.586 (0.008; 0.001 to 0.014; mean of the within-fold differences 0.005). The demographics base learner enters age linearly, so part of the increment may be age and head-size information; the analysis cannot separate that from brain structure. The increment is within the bound the block intervals give. Added after all other results were known.
+
+**Where:** `scripts/supplementary/mri_over_demographics.py`, `scripts/run_analysis.sh` (panels), `tests/test_mri_association_helpers.py`

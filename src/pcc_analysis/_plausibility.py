@@ -250,7 +250,7 @@ MENTAL_HEALTH_RANGES: dict[str, tuple[float, float]] = {
     "phq9_sum": PHQ9_SUM_RANGE,
     "gad7_sum": GAD7_SUM_RANGE,
     "mini_major_depression": MINI_BINARY_RANGE,
-    "mini_major_depression_imputed": MINI_BINARY_RANGE,
+    "mini_major_depression_impaired": MINI_BINARY_RANGE,
     "mini_screen_depression": MINI_BINARY_RANGE,
 }
 
@@ -333,6 +333,7 @@ ACUTE_INFECTION_RANGES: dict[str, tuple[float, float]] = {
     "icu_days": ACUTE_DAYS_FIRST_MONTH_RANGE,
     "n_infections": INFECTION_COUNT_RANGE,
     "first_infection_months": INFECTION_MONTHS_RANGE,
+    "second_infection_months": INFECTION_MONTHS_RANGE,
 }
 
 OLFACTOMETRY_RANGES: dict[str, tuple[float, float]] = {

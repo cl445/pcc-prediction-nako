@@ -10,6 +10,7 @@ from typing import Literal
 import pandas as pd
 
 from .config import get_processed_dir
+from .mri_blocks import MRI_BLOCK_KEYS, MRI_BLOCKS, get_mri_block, is_mri_block
 
 logger = logging.getLogger(__name__)
 
@@ -38,13 +39,16 @@ CohortName = Literal["mri", "non_mri", "mri_plus_non_mri", "all"]
   data the two select the same participants.
 """
 
-StackVariant = Literal["full", "lean"]
+StackVariant = Literal["full", "lean", "mri"]
 """Model specification (multi-modality vs. Lean Universal Classifier).
 
 - ``full`` — all ten modalities (demographics, ses, cognitive,
   physical_activity, medical_history, lab_values, cardiovascular,
-  lung_function, mental_health, plus six MRI atlases).  Primary
+  lung_function, mental_health, plus the nine brain-MRI blocks).  Primary
   specification.
+- ``mri`` — the brain-MRI blocks alone, on the sample of the ``full`` stack.
+  Answers what brain structure predicts by itself. Demographics still serve
+  as confounders for the orthogonalisation but are not an input.
 - ``lean`` — four self-report/questionnaire modalities: demographics,
   ses, medical_history, mental_health.  Designed to transport
   across the three cohorts (MRI, non-MRI, DigiHero) without
@@ -58,7 +62,7 @@ LEAN_STACK_MODALITIES: frozenset[str] = frozenset(
 
 Used by ``load_pipeline_data`` when ``stack_variant='lean'`` to filter
 the modality-loader list.  The set is pinned in code (rather than a
-config value) because it is pre-specified and must
+config value) because it was fixed in advance and must
 remain fixed across all three cohorts for the transportability
 argument to hold.
 
@@ -72,6 +76,19 @@ comparable variable is unresolved in each case and the Lean stack must
 not come to depend on the answer. Anything else attached to a modality
 named here has to make the same decision explicitly.
 """
+
+LEAN_WITHHELD_MENTAL_HEALTH_COLUMNS: frozenset[str] = frozenset(
+    {"mini_major_depression", "mini_major_depression_impaired"}
+)
+"""Mental-health columns the Lean stack does not use.
+
+The MINI diagnostic module was administered almost only to participants of
+the extended examination, so the diagnosis is known for most screen-positive
+participants with MRI and for few without. A model carrying it would meet a
+differently measured predictor in the cohort it is transported to. The MINI
+screening item, asked of everyone, stays in.
+"""
+
 
 CONFOUNDER_COLUMNS: list[str] = ["basis_age", "basis_sex", "basis_uort"]
 """The columns ``demographics.parquet`` contributes to the model.
@@ -176,7 +193,7 @@ The lists are aligned with the columns that survive
 ``create_mental_health_preprocessor`` (in ``preprocessing.py``); columns
 the global MH preprocessor drops (e.g. ``gad7_severity_category``,
 ``phq_stress_moderate``, the redundant binary cutoffs and
-``mini_major_depression_imputed``) are excluded here too, otherwise
+``mini_major_depression_impaired``) are excluded here too, otherwise
 the sub-modality DataFrame would contain features that are silently
 removed before the classifier ever sees them. The drop rules in
 ``preprocessing.py`` are statistically justified (zero-variance,
@@ -279,23 +296,9 @@ class NakoDataManager:
         """
         return self._load("acute_infection")
 
-    def load_mri_cortical_desikan_killiany(self) -> pd.DataFrame:
-        return self._load("mri_cortical_desikan_killiany")
-
-    def load_mri_cortical_destrieux(self) -> pd.DataFrame:
-        return self._load("mri_cortical_destrieux")
-
-    def load_mri_cortical_julich(self) -> pd.DataFrame:
-        return self._load("mri_cortical_julich")
-
-    def load_mri_cortical_yeo_networks(self) -> pd.DataFrame:
-        return self._load("mri_cortical_yeo_networks")
-
-    def load_mri_subcortical(self) -> pd.DataFrame:
-        return self._load("mri_subcortical")
-
-    def load_mri_cerebellar(self) -> pd.DataFrame:
-        return self._load("mri_cerebellar")
+    def load_mri_block(self, key: str) -> pd.DataFrame:
+        """One brain-MRI block, by its key in :data:`MRI_BLOCK_KEYS`."""
+        return self._load(get_mri_block(key).key)
 
     def load_mental_health(self) -> pd.DataFrame:
         return self._load("mental_health")
@@ -334,7 +337,7 @@ BAHMER_TARGET_COLUMN = "bahmer_any_pcs"
 
 
 def _mri_participant_ids(mgr: NakoDataManager) -> pd.Index:
-    """Union of participant IDs across all six MRI-atlas parquets.
+    """Participants with at least one brain-MRI block.
 
     Used to split the analytic sample into MRI vs. non-MRI cohorts
     without requiring MRI data to be in ``X_dict``.  Returns an empty
@@ -342,17 +345,9 @@ def _mri_participant_ids(mgr: NakoDataManager) -> pd.Index:
     without MRI generators).
     """
     ids_union: pd.Index | None = None
-    mri_loaders = (
-        mgr.load_mri_cortical_desikan_killiany,
-        mgr.load_mri_cortical_destrieux,
-        mgr.load_mri_cortical_julich,
-        mgr.load_mri_cortical_yeo_networks,
-        mgr.load_mri_subcortical,
-        mgr.load_mri_cerebellar,
-    )
-    for loader in mri_loaders:
+    for key in MRI_BLOCK_KEYS:
         try:
-            df = prepare_index(loader(), "MRI cohort scan")
+            df = prepare_index(mgr.load_mri_block(key), "MRI cohort scan")
         except FileNotFoundError:
             continue
         ids_union = df.index if ids_union is None else ids_union.union(df.index)
@@ -450,7 +445,7 @@ def load_pipeline_data(
       then be inferred on either sub-cohort separately.
     - ``cohort='mri_plus_non_mri'`` + ``stack_variant='full'`` —
       rejected with ``ValueError``.  The full-stack intersection
-      across the six MRI atlases would drop every non-MRI subject,
+      across the MRI blocks would drop every non-MRI subject,
       collapsing the pool back to ``cohort='mri'``; we reject the
       configuration to surface this silently-degenerate behaviour.
 
@@ -526,6 +521,13 @@ def load_pipeline_data(
     confounders : DataFrame
         Age, sex, center (indexed by participant).
     """
+    # The MRI-only stack is the full stack with every other modality taken
+    # out at the end, after the sample has been fixed, so that it runs on
+    # exactly the participants of the full model.
+    mri_only = stack_variant == "mri"
+    if mri_only:
+        stack_variant = "full"
+
     if cohort == "non_mri" and stack_variant == "full":
         raise ValueError(
             "cohort='non_mri' is incompatible with stack_variant='full': "
@@ -617,6 +619,20 @@ def load_pipeline_data(
                 "routing-gate code."
             )
         k0 = pcc["d_co2_k0"]
+        # A control is a participant who answered the routing question with
+        # no. Any other code on a non-case is not a declared absence of
+        # symptoms, so it must not reach the control arm either.
+        undeclared = (y == 0) & ~k0.isin([1, 2])
+        if bool(undeclared.any()):
+            logger.warning(
+                "Clean-controls filter (target=%s): dropped %d non-cases whose "
+                "routing answer is neither yes nor no",
+                target,
+                int(undeclared.sum()),
+            )
+            pcc = pcc.loc[~undeclared]
+            y = y.loc[~undeclared]
+            k0 = k0.loc[~undeclared]
         subthreshold = (k0 == 1) & (y == 0)
         n_sub = int(subthreshold.sum())
         if n_sub > 0:
@@ -800,7 +816,7 @@ def load_pipeline_data(
         )
 
     # Features the NAKO amendment deliveries added after the Lean stack was
-    # pre-specified. Both are Full-Stack only, for the same reason: their
+    # fixed. Both are Full-Stack only, for the same reason: their
     # host modalities are themselves in LEAN_STACK_MODALITIES, so an
     # unconditional join would quietly extend the Lean Universal Classifier
     # and make it depend on variables whose availability in DigiHero is
@@ -828,6 +844,10 @@ def load_pipeline_data(
             _attach(host, loader, join_label)
     if not amendment_features:
         _withhold_amendment_columns(X_dict)
+    if stack_variant == "lean" and "mental_health" in X_dict:
+        X_dict["mental_health"] = X_dict["mental_health"].drop(
+            columns=list(LEAN_WITHHELD_MENTAL_HEALTH_COLUMNS), errors="ignore"
+        )
 
     # Optional mental-health sub-modality split. Replaces the single
     # "mental_health" modality
@@ -865,25 +885,41 @@ def load_pipeline_data(
             etiv_sub = None
             logger.warning("Could not load eTIV: %s", e)
 
-        mri_loaders = {
-            "mri_desikan": ("MRI Desikan", mgr.load_mri_cortical_desikan_killiany),
-            "mri_destrieux": ("MRI Destrieux", mgr.load_mri_cortical_destrieux),
-            "mri_julich": ("MRI Julich", mgr.load_mri_cortical_julich),
-            "mri_yeo": ("MRI Yeo", mgr.load_mri_cortical_yeo_networks),
-            "mri_subcortical": ("MRI Subcortical", mgr.load_mri_subcortical),
-            "mri_cerebellar": ("MRI Cerebellar", mgr.load_mri_cerebellar),
-        }
-        for mod_name, (label, loader) in mri_loaders.items():
+        # Every block is laid out over the same participants: those of the
+        # target sample with at least one MRI block. Someone who lacks a
+        # single block keeps a row in it with every feature missing, which the
+        # stacking passes to the meta-learner as a missing prediction. Without
+        # this, the intersection below would drop a participant from the whole
+        # analysis for one failed reconstruction.
+        mri_frames: dict[str, pd.DataFrame] = {}
+        for block in MRI_BLOCKS:
             try:
-                raw = prepare_index(loader(), f"{label} raw")
-                sub = _subset(raw, label)
-                if sub is not None:
-                    # Join eTIV for ICV adjustment in pipeline
-                    if etiv_sub is not None:
-                        sub = sub.join(etiv_sub[["etiv"]], how="left")
-                    X_dict[mod_name] = sub
+                raw = prepare_index(mgr.load_mri_block(block.key), f"{block.label} raw")
             except Exception as e:
-                logger.warning("Could not load %s: %s", label, e)
+                logger.warning("Could not load %s: %s", block.label, e)
+                continue
+            sub = _subset(raw, block.label)
+            if sub is not None:
+                mri_frames[block.key] = sub
+        mri_rows = pd.Index([])
+        for frame in mri_frames.values():
+            mri_rows = mri_rows.union(frame.index)
+        for mod_name, frame in mri_frames.items():
+            n_absent = len(mri_rows) - len(frame)
+            if n_absent:
+                logger.info(
+                    "%s: %d participants without this block (kept, block missing)",
+                    mod_name,
+                    n_absent,
+                )
+            has_block = mri_rows.isin(frame.index)
+            sub = frame.reindex(mri_rows)
+            # eTIV is joined only where the block has data: a row carrying
+            # nothing but eTIV would not count as missing and would be imputed.
+            if etiv_sub is not None:
+                etiv = etiv_sub["etiv"].reindex(mri_rows).where(has_block)
+                sub = sub.assign(etiv=etiv)
+            X_dict[mod_name] = sub
 
     # Drop empty modalities (preserve object/categorical columns
     # for ModalityPreprocessor encoding)
@@ -913,6 +949,10 @@ def load_pipeline_data(
     confounders = confounders.loc[common_idx]
     for mod_name in X_dict:
         X_dict[mod_name] = X_dict[mod_name].loc[common_idx]
+    if mri_only:
+        X_dict = {k: v for k, v in X_dict.items() if is_mri_block(k)}
+        if not X_dict:
+            raise ValueError("stack_variant='mri' found no MRI block to load")
 
     logger.info(
         "Final sample (target=%s): N=%d (%.1f%% attrition), prevalence=%.1f%%, %d modalities",

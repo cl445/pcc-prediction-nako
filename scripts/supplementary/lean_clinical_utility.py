@@ -47,6 +47,7 @@ from rich.console import Console
 from rich.logging import RichHandler
 from rich.table import Table
 
+from pcc_analysis._provenance import write_output_provenance
 from pcc_analysis.config import get_paper_constants_dir, get_results_dir
 from pcc_analysis.evaluation import (
     EvaluationMetrics,
@@ -379,6 +380,7 @@ def main() -> None:
 
     json_path = output_dir / "lean_clinical_utility.json"
     json_path.write_text(json.dumps(summary, indent=2))
+    write_output_provenance(json_path)
 
     dca_path = output_dir / "lean_dca_mri_vs_non_mri"
     plot_combined_dca(mri_dca, non_mri_dca, dca_path)

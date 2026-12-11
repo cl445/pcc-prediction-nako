@@ -36,6 +36,8 @@ from rich.logging import RichHandler
 from rich.table import Table
 from scipy import stats
 
+from pcc_analysis._cli import parse_no_arguments
+from pcc_analysis._provenance import write_output_provenance
 from pcc_analysis.config import get_paper_constants_dir, get_processed_dir
 from pcc_analysis.data_manager import NakoDataManager, _mri_participant_ids
 
@@ -206,6 +208,7 @@ def _tex(summary: dict[str, Any]) -> str:
 
 
 def main() -> None:
+    parse_no_arguments(__doc__)
     logging.basicConfig(
         level=logging.INFO,
         format="%(message)s",
@@ -216,6 +219,7 @@ def main() -> None:
     summary = build_comparison()
     out_dir = get_paper_constants_dir()
     (out_dir / "inclusion_comparison.json").write_text(json.dumps(summary, indent=2))
+    write_output_provenance(out_dir / "inclusion_comparison.json")
     (out_dir / "inclusion_comparison_tex.tex").write_text(_tex(summary))
 
     table = Table(title="Included vs. excluded", show_header=True)

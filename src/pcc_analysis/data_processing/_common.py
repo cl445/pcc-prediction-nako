@@ -84,7 +84,7 @@ NAKO_SENTINEL_CODES: list[int] = sorted(
     set(_GENERAL_SENTINEL_CODES + _SURVEY_SENTINEL_CODES)
 )
 
-# Backward-compatible alias
+# Name under which the processors import the codes.
 NAKO_MISSING_CODES = NAKO_SENTINEL_CODES
 
 

@@ -17,6 +17,12 @@ from sklearn.linear_model import LogisticRegressionCV
 from sklearn.preprocessing import StandardScaler
 
 from .custom_pipeline import ConfoundedPipeline
+from .mri_blocks import (
+    MRI_BLOCKS,
+    PCA_MIN_FEATURES,
+    get_mri_block,
+    mri_block_variables,
+)
 from .orthogonalization import Orthogonalizer
 from .preprocessing import (
     FeatureToConfounder,
@@ -355,8 +361,8 @@ class ModalityPipelineFactory:
         ]
         return ConfoundedPipeline(steps)
 
-    def create_mri_pipeline(self, atlas_name: str = "desikan") -> ConfoundedPipeline:
-        """MRI atlas-specific pipeline.
+    def create_mri_pipeline(self, block_name: str) -> ConfoundedPipeline:
+        """Pipeline for one brain-MRI block of :data:`MRI_BLOCKS`.
 
         Uses the residual method for ICV correction: eTIV is extracted from
         the feature matrix and passed to the Orthogonalizer as an additional
@@ -365,28 +371,33 @@ class ModalityPipelineFactory:
         sex effects (eTIV correlates with sex) and handles non-proportional
         region-ICV relationships correctly.
 
-        PCA (95% variance) is applied to all atlases with >20 features.
-        Stability selection is not used — elastic net regularisation in the
-        classifier handles both feature selection and correlated-feature
-        grouping, which is the standard approach in the neuroimaging
-        literature for FreeSurfer ROI-based classification.
+        Blocks with more than ``PCA_MIN_FEATURES`` variables are reduced by
+        PCA (95% variance); the elastic-net penalty of the classifier then
+        handles what correlation remains. The lesion block enters on the log
+        scale, because lesion load is strongly right-skewed.
+
+        ``block_name`` is the block key, with or without the ``mri_`` prefix.
         """
+        block = get_mri_block(block_name)
+        variables = mri_block_variables(block.key)
+
         steps: list[tuple[str, BaseEstimator]] = [
             ("etiv_confounder", FeatureToConfounder(columns="etiv")),
+        ]
+        if block.log_transform:
+            steps.append(("log1p", LogTransformer(columns=variables)))
+        steps += [
             ("missingness", MissingnessThreshold()),
             ("imputer", KNNImputer(n_neighbors=5)),
         ]
         if self.orthogonalize:
             steps.append(self._ortho_step())
 
-        # PCA for atlases with >20 features
-        if atlas_name in ("desikan", "destrieux", "julich", "subcortical", "yeo"):
+        if len(variables) > PCA_MIN_FEATURES:
             steps += [
                 ("pca_scaler", StandardScaler()),
                 ("pca", PCA(n_components=0.95, random_state=self.random_state)),
             ]
-        elif atlas_name != "cerebellar":
-            raise ValueError(f"Unknown atlas: {atlas_name}")
 
         steps += [
             ("scaler", StandardScaler()),
@@ -402,7 +413,7 @@ class ModalityPipelineFactory:
         return ConfoundedPipeline(steps)
 
     def create_all_pipelines(self) -> dict[str, ConfoundedPipeline]:
-        """Create all 15 modality pipelines (no psychometric)."""
+        """Create the pipelines of the full stack: nine non-imaging, one per MRI block."""
         pipelines = {
             "demographics": self.create_demographics_pipeline(),
             "ses": self.create_ses_pipeline(),
@@ -414,15 +425,8 @@ class ModalityPipelineFactory:
             "lung_function": self.create_lung_function_pipeline(),
             "mental_health": self.create_mental_health_pipeline(),
         }
-        for atlas in [
-            "desikan",
-            "destrieux",
-            "julich",
-            "yeo",
-            "subcortical",
-            "cerebellar",
-        ]:
-            pipelines[f"mri_{atlas}"] = self.create_mri_pipeline(atlas)
+        for block in MRI_BLOCKS:
+            pipelines[block.key] = self.create_mri_pipeline(block.key)
 
         logger.info("Created %d modality pipelines", len(pipelines))
         return pipelines

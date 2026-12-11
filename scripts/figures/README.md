@@ -13,6 +13,7 @@ uv run python scripts/figures/regenerate_evaluation_curves.py
 uv run python scripts/figures/regenerate_modality_contributions.py   # writes .pgf + _prauc.pgf
 uv run python scripts/figures/regenerate_decision_curve.py
 uv run python scripts/figures/regenerate_lean_dca.py
+uv run python scripts/figures/regenerate_mri_positive_control.py   # needs results/runs/no_dml and the positive-control constants
 ```
 
 All paths are resolved relative to the script location, so the repository can

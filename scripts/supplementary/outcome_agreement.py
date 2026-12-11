@@ -27,6 +27,7 @@ import logging
 import pandas as pd
 from sklearn.metrics import cohen_kappa_score, confusion_matrix
 
+from pcc_analysis._cli import parse_no_arguments
 from pcc_analysis.config import (
     get_paper_constants_dir,
     get_processed_dir,
@@ -52,6 +53,7 @@ PRIMARY_COL = "bahmer_any_pcs"
 
 
 def main() -> None:
+    parse_no_arguments(__doc__)
     print("=" * 60)
     print("PCC Outcome Agreement Analysis")
     print("=" * 60)

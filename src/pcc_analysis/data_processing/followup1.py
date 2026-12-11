@@ -243,7 +243,7 @@ def process_followup1_olfactometry(
 #   delta = 2 years: 78 941                (67.9 %)
 #   delta = 3 years: 27 520                (23.7 %)
 #   delta = 4..9 years: ~2 900             (2.5 %)
-#   delta <= -1 year:    6 participants    (data-entry errors; set NA)
+#   delta <= -1 year:    a few participants (data-entry errors; set NA)
 #
 # GEFU1 is therefore administered ~2-3 years after baseline. It dates
 # the QUESTIONNAIRE, not the clinical FU1 examination, which is a

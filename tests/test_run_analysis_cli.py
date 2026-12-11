@@ -177,7 +177,7 @@ def test_the_two_halves_of_the_split_are_complementary(tmp_path: Path) -> None:
     computed_long = _pipeline_runs(long_half.stdout)
     computed_rest = _pipeline_runs(rest.stdout)
 
-    assert len(computed_whole) == 10
+    assert len(computed_whole) == 12
     assert computed_long == {"lean_pooled"}
     assert computed_long & computed_rest == set()
     assert computed_long | computed_rest == computed_whole

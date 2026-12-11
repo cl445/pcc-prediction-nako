@@ -16,6 +16,7 @@ Exits non-zero and names each unresolved citation.
 
 from __future__ import annotations
 
+import argparse
 import re
 import subprocess
 import sys
@@ -42,6 +43,9 @@ def _tracked_files() -> list[Path]:
 
 
 def main() -> int:
+    argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    ).parse_args()
     headings = set(HEADING.findall(DECISIONS.read_text()))
     if not headings:
         print(f"{DECISIONS.name}: no '### N.M' headings found", file=sys.stderr)

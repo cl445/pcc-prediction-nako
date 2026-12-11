@@ -184,8 +184,17 @@ def _calculate_bahmer_pcs_score(symptom_df: DataFrame) -> pd.Series:
     return scores
 
 
-def _determine_pcc_status(df: DataFrame) -> DataFrame:
+MIN_VALID_ITEM_FRACTION: float = 0.80
+"""Share of the symptom items an assessed participant must have answered."""
+
+
+def _determine_pcc_status(df: DataFrame, *, blank_incomplete: bool = True) -> DataFrame:
     """Build comprehensive PCC DataFrame from Corona-2 survey.
+
+    ``blank_incomplete=False`` keeps the answers of participants below the
+    completeness rule instead of blanking them. Their affirmed items then
+    give a lower bound of the score, which a sensitivity analysis uses; they
+    are still marked ``valid_symptoms = 0``.
 
     Implements two operationalisations:
 
@@ -250,7 +259,7 @@ def _determine_pcc_status(df: DataFrame) -> DataFrame:
     n_items = len(kmatrix_cols)
     valid_frac = symptom_data.notna().sum(axis=1) / n_items
     was_assessed = symptom_data.notna().any(axis=1)
-    insufficient = had_covid & was_assessed & (valid_frac < 0.80)
+    insufficient = had_covid & was_assessed & (valid_frac < MIN_VALID_ITEM_FRACTION)
     n_insufficient = int(insufficient.sum())
     if n_insufficient > 0:
         logger.info(
@@ -259,7 +268,8 @@ def _determine_pcc_status(df: DataFrame) -> DataFrame:
             n_insufficient,
             int((had_covid & was_assessed).sum()),
         )
-        symptom_data.loc[insufficient] = pd.NA
+        if blank_incomplete:
+            symptom_data.loc[insufficient] = pd.NA
 
     symptom_binary = (symptom_data == 1).fillna(False).astype("Int8")
 

@@ -36,6 +36,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import paper_tables
 from check_paper_constants import CODE_ROOT, Artifacts
 from rich.console import Console
 from rich.table import Table
@@ -45,22 +46,11 @@ console = Console()
 DEFAULT_SECTIONS = CODE_ROOT.parent / "paper" / "sections"
 
 MODALITY_LABELS = {
-    "Mental Health": "mental_health",
-    "Demographics": "demographics",
-    "SES": "ses",
-    "Medical History": "medical_history",
-    "Laboratory": "lab_values",
-    "Cardiovascular": "cardiovascular",
-    "Lung Function": "lung_function",
-    "Physical Activity": "physical_activity",
-    "Cognitive": "cognitive",
-    "Yeo Networks": "mri_yeo",
-    "Destrieux": "mri_destrieux",
-    "Subcortical": "mri_subcortical",
-    "Julich": "mri_julich",
-    "Desikan-Killiany": "mri_desikan",
-    "Cerebellar": "mri_cerebellar",
+    re.sub(r"\\acs?\{([^}]*)\}", r"\1", row_label): modality
+    for modality, row_label in paper_tables.MODALITY_LABELS.items()
 }
+"""Row label as the table prints it, to modality. The labels are the ones
+``paper_tables.py`` writes, with the acronym macro resolved."""
 LABEL_OF = {modality: label for label, modality in MODALITY_LABELS.items()}
 PCT = 100.0
 
@@ -173,7 +163,7 @@ def modality_ablation(a: Artifacts) -> Expected:
 
 
 def incremental_performance(a: Artifacts) -> Expected:
-    frame = a.run_csv("primary", "incremental_performance.csv")
+    frame = a.run_csv("primary", "incremental_performance_oos.csv")
     rows: dict[str, list[float | None]] = {
         LABEL_OF[m]: [float(augmented), float(delta)]
         for m, augmented, delta in zip(
@@ -187,15 +177,9 @@ def incremental_performance(a: Artifacts) -> Expected:
 
 
 M3_SHAP_ROWS = {
-    "Mental Health": "mental_health",
-    "Demographics": "demographics",
-    "SES": "ses",
-    "Laboratory": "lab_values",
-    "Cardiovascular": "cardiovascular",
-    "Medical History": "medical_history",
-    "MRI (Desikan-Killiany)": "mri_desikan",
-    "Cognitive": "cognitive",
-    "MRI (Cerebellar)": "mri_cerebellar",
+    label: modality
+    for label, modality in MODALITY_LABELS.items()
+    if not modality.startswith("mri_")
 }
 
 
@@ -203,13 +187,17 @@ def sensitivity_m3(a: Artifacts) -> Expected:
     """Primary against no_dml: overall metrics, SHAP shares, MRI standalone."""
     runs = ("primary", "no_dml")
     rows: dict[str, list[float | None]] = {
-        "ROC-AUC (95 % CI)": [a.metric(r, "roc_auc") for r in runs],
-        "PR-AUC (95 % CI)": [a.metric(r, "pr_auc") for r in runs],
+        "ROC-AUC": [a.metric(r, "roc_auc") for r in runs],
+        "PR-AUC": [a.metric(r, "pr_auc") for r in runs],
         "Calibration slope": [a.metric(r, "calibration_slope") for r in runs],
         "ECE": [a.metric(r, "ece") for r in runs],
     }
     for label, modality in M3_SHAP_ROWS.items():
         rows[label] = [a.shap_share(r, modality) for r in runs]
+    mri = [m for m in MODALITY_LABELS.values() if m.startswith("mri_")]
+    rows["Brain MRI, all blocks together"] = [
+        sum(a.shap_share(r, m) for m in mri) for r in runs
+    ]
     for label, modality in MODALITY_LABELS.items():
         if modality.startswith("mri_"):
             rows[label] = [
@@ -263,22 +251,41 @@ class PaperRow:
 
 
 _INPUT = re.compile(r"^\s*\\input\{([^}]+)\}")
+_TABLEROWS = re.compile(r"^\s*\\tablerows\{([^}]+)\}")
 
 
-def _expand_inputs(lines: list[str], root: Path) -> list[str]:
-    """Replace each ``\\input{path}`` line by the lines of that file.
+def _expand_inputs(lines: list[str], roots: list[Path]) -> list[str]:
+    """Replace each ``\\input{path}`` or ``\\tablerows{name}`` line by that file.
 
     Some table bodies live in ``paper/tables/`` and are shared with a second
-    manuscript; the section then only holds the ``\\input``.
+    manuscript, and the rows of the per-modality tables are generated into
+    ``paper/tables/rows/``; the section then only holds the reference. A
+    shared table can itself read generated rows, so this follows references
+    inside the files it reads.
+
+    ``roots`` are tried in order, the way the journal version resolves a
+    path: its own folder first, then the folder of the preprint above it.
     """
     out: list[str] = []
     for line in lines:
+        target: Path | None = None
+        rows = _TABLEROWS.match(line)
         match = _INPUT.match(line)
-        target = root / match.group(1) if match else None
-        if target is not None and target.suffix != ".tex":
-            target = target.with_name(target.name + ".tex")
-        if target is not None and target.suffix == ".tex" and target.exists():
-            out.extend(target.read_text(encoding="utf-8").splitlines())
+        relative: Path | None = None
+        if rows:
+            relative = Path("tables") / "rows" / f"rows_{rows.group(1)}.tex"
+        elif match:
+            relative = Path(match.group(1))
+            if relative.suffix != ".tex":
+                relative = relative.with_name(relative.name + ".tex")
+        if relative is not None:
+            target = next(
+                (r / relative for r in roots if (r / relative).exists()), None
+            )
+        if target is not None:
+            out.extend(
+                _expand_inputs(target.read_text(encoding="utf-8").splitlines(), roots)
+            )
         else:
             out.append(line)
     return out
@@ -286,13 +293,20 @@ def _expand_inputs(lines: list[str], root: Path) -> list[str]:
 
 def read_table(sections: Path, label: str) -> tuple[Path, list[PaperRow]]:
     """Rows of the tabular under ``\\label{label}``, macros rows left out."""
-    for path in sorted(sections.glob("*.tex")):
+    roots = [sections.parent, sections.parent.parent]
+    # The journal version reads the shared supplementary floats of the
+    # preprint; a label not found in its own sections is looked up there.
+    shared = sections.parent.parent / "sections" / "supp"
+    files = sorted(sections.rglob("*.tex"))
+    if shared.is_dir() and shared.resolve() not in sections.resolve().parents:
+        files += [f for f in sorted(shared.rglob("*.tex")) if f not in files]
+    for path in files:
         lines = path.read_text(encoding="utf-8").splitlines()
         for index, line in enumerate(lines):
             if f"\\label{{{label}}}" not in line:
                 continue
             body = []
-            for text in _expand_inputs(lines[index + 1 :], sections.parent):
+            for text in _expand_inputs(lines[index + 1 :], roots):
                 if "\\end{tabular}" in text:
                     break
                 body.append(text.strip())
@@ -478,6 +492,12 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    if not args.sections.is_dir():
+        # The manuscript sources are not part of this repository.
+        raise SystemExit(
+            f"No manuscript sections at {args.sections}. This check needs "
+            "the manuscript sources; pass --sections."
+        )
     after = Artifacts(args.runs_dir, args.constants_dir, {})
     before = None
     if args.before_runs_dir or args.before_constants_dir:
@@ -494,9 +514,14 @@ def main() -> None:
         try:
             path, paper = read_table(args.sections, label)
             sources[label] = path
-            findings += compare_table(
-                label, paper, build(after), build(before) if before else None
-            )
+            expected = build(after)
+            # Earlier runs may lack a row of the current table (other MRI
+            # blocks); the comparison against the current runs still stands.
+            try:
+                earlier = build(before) if before else None
+            except (KeyError, FileNotFoundError):
+                earlier = None
+            findings += compare_table(label, paper, expected, earlier)
         except (KeyError, FileNotFoundError) as exc:
             findings.append(Finding(label, str(exc), None, "", "", "", "ERROR"))
 

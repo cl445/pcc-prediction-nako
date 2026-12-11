@@ -142,7 +142,7 @@ low-correlation feature set.
 flow parameters.  L2 regularisation handles mild collinearity.  Uses `lbfgs`
 (pure L2, no L1 needed).
 
-### MRI (all 6 atlases)
+### MRI (all nine blocks)
 
 | Parameter | Value |
 |-----------|-------|
@@ -150,9 +150,8 @@ flow parameters.  L2 regularisation handles mild collinearity.  Uses `lbfgs`
 | `Cs` | `logspace(-3, 1, 5)` |
 
 **Rationale:** Brain MRI features are highly correlated (neighbouring regions
-share volume patterns).  All atlases with >20 features (Desikan, Destrieux,
-Julich, Subcortical, Yeo) receive PCA (95 % variance) before the classifier;
-Cerebellar (12 features) skips PCA.  Elastic net in the classifier handles
+share volume patterns).  All blocks with >20 features receive PCA (95 % variance) before the
+classifier; the white-matter-lesion block (2 features) skips PCA.  Elastic net in the classifier handles
 both feature selection and correlated-feature grouping.  Pure L2 (Ridge) is excluded because it retains all features and
 risks overfitting on correlated post-PCA components.  The narrower C range
 (upper bound 10 instead of 100) enforces stronger regularisation to prevent

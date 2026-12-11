@@ -28,6 +28,8 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from pcc_analysis._cli import parse_no_arguments
+from pcc_analysis._provenance import write_output_provenance
 from pcc_analysis.config import get_paper_tables_dir, get_processed_dir
 
 # ``05_compute_statistics.py`` starts with a digit, so it cannot be
@@ -157,11 +159,11 @@ _DISPLAY_LABELS: dict[str, str] = {
     "BMI, kg/m²": r"\acs{BMI}, \unit{\kg\per\m\squared}",
     "BMI category": r"\acs{BMI} category",
     "Education (ISCED level)": "Education (ISCED)",
-    "Number of symptoms": r"Number of symptoms$^\dagger$",
-    "PHQ-9 score (0-27)": r"\acs{PHQ-9} score (\numrange{0}{27})$^\dagger$",
-    "GAD-7 score (0-21)": r"\acs{GAD-7} score (\numrange{0}{21})$^\dagger$",
-    "PHQ-9 baseline (0-27)": r"\acs{PHQ-9} baseline (\numrange{0}{27})",
-    "GAD-7 baseline (0-21)": r"\acs{GAD-7} baseline (\numrange{0}{21})",
+    "Number of symptoms": r"Number of symptoms\textsuperscript{a}",
+    "PHQ-9 score (0-27)": r"\acs{PHQ-9} at follow-up (\numrange{0}{27})\textsuperscript{a}",
+    "GAD-7 score (0-21)": r"\acs{GAD-7} at follow-up (\numrange{0}{21})\textsuperscript{a}",
+    "PHQ-9 baseline (0-27)": r"\acs{PHQ-9} at baseline (\numrange{0}{27})",
+    "GAD-7 baseline (0-21)": r"\acs{GAD-7} at baseline (\numrange{0}{21})",
     "MINI major depression (baseline)": r"\acs{MINI} major depression (baseline)",
     "Underweight (<18.5)": r"Underweight (\num{<18.5})",
     "Normal (18.5--24.9)": r"Normal (\numrange{18.5}{24.9})",
@@ -186,7 +188,7 @@ _MINI_LABEL = "MINI major depression (baseline)"
 # to the JSON, where ``check_paper_constants.py`` checks that the analytic
 # sample minus these drops still equals the run's sample size.
 CV_SAMPLE_DROPS: dict[str, dict[str, int]] = {
-    "mri": {"mental health": 1, "Destrieux": 2},
+    "mri": {"mental health": 1},
     "non_mri": {"mental health": 10},
 }
 
@@ -309,11 +311,16 @@ def render_latex(comparison: dict[str, Any]) -> str:
     n_non = comparison["n_non_mri"]
     mini = next((r for r in comparison["rows"] if r["label"] == _MINI_LABEL), None)
     mini_note = (
-        "  The MINI was administered to part of the cohort, and the "
-        "major-depression diagnosis was made only in participants who screened "
-        "positive on it; its percentages therefore refer to those participants "
+        "  The MINI diagnosis of major depression is known for participants "
+        "who screened negative, recorded as no diagnosis, and for "
+        "screen-positive participants who completed the diagnostic module, "
+        "which was administered almost only in the extended examination. Its "
+        "percentages refer to these participants "
         rf"(MRI $n = \num{{{mini['mri']['n']}}}$, non-MRI "
-        rf"$n = \num{{{mini['non_mri']['n']}}}$), not to the whole sample."
+        rf"$n = \num{{{mini['non_mri']['n']}}}$). In the non-MRI sample most "
+        "screen-positive participants are missing from that denominator, so "
+        "the difference between the samples reflects how the diagnosis was "
+        "ascertained."
         if mini is not None and not mini.get("warning")
         else ""
     )
@@ -401,10 +408,11 @@ def render_latex(comparison: dict[str, Any]) -> str:
         "\n"
         r"\end{tabular}"
         "\n"
-        r"\par\smallskip\footnotesize"
+        r"\par\smallskip\footnotesize\raggedright"
         "\n"
-        r"$^\dagger$Assessed at the Corona-2 follow-up (2022--2023); all other "
-        r"rows at the \acs{NAKO} baseline (2014--2019). "
+        r"\textsuperscript{a}\,Assessed at the Corona-2 follow-up (2022--2023); "
+        r"all other rows at the \acs{NAKO} baseline (2014--2019).\par"
+        "\n"
         r"\acs{MRI}~=~\acl{MRI}; \acs{BMI}~=~\acl{BMI}; ISCED~=~International "
         r"Standard Classification of Education; \acs{SMD}~=~\acl{SMD}; "
         r"\acs{PHQ-9}~=~\acl{PHQ-9}; \acs{GAD-7}~=~\acl{GAD-7}; "
@@ -417,6 +425,7 @@ def render_latex(comparison: dict[str, Any]) -> str:
 
 
 def main() -> None:
+    parse_no_arguments(__doc__)
     stats_mod = _load_stats_module()
     data_dir = get_processed_dir()
     tables_dir = get_paper_tables_dir()
@@ -427,6 +436,7 @@ def main() -> None:
     json_path = tables_dir / "table1_baseline_comparison.json"
     with json_path.open("w") as f:
         json.dump(comparison, f, indent=2, default=float)
+    write_output_provenance(json_path)
     print(f"Saved: {json_path}")
 
     tex_path = tables_dir / "table1_baseline_comparison.tex"

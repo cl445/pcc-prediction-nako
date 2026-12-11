@@ -42,7 +42,10 @@ from rich.console import Console
 from rich.logging import RichHandler
 from rich.table import Table
 
+from pcc_analysis._cli import parse_no_arguments
+from pcc_analysis._provenance import write_output_provenance
 from pcc_analysis.config import get_paper_constants_dir, get_processed_dir
+from pcc_analysis.mri_blocks import MRI_BLOCK_KEYS
 from pcc_analysis.sensitivity import composite_mh_positive
 
 console = Console()
@@ -90,11 +93,7 @@ class MixedStat(TypedDict):
 def _mri_ids() -> set[int]:
     processed = get_processed_dir()
     ids: set[int] = set()
-    for f in [
-        *processed.glob("mri_cortical_*.parquet"),
-        processed / "mri_subcortical.parquet",
-        processed / "mri_cerebellar.parquet",
-    ]:
+    for f in [processed / f"{key}.parquet" for key in MRI_BLOCK_KEYS]:
         ids |= set(pd.read_parquet(f, columns=["ID"])["ID"])
     return ids
 
@@ -271,6 +270,7 @@ def analysis_mixed_controls(df: pd.DataFrame) -> dict[str, MixedStat]:
 
 
 def main() -> None:
+    parse_no_arguments(__doc__)
     logging.basicConfig(
         level=logging.INFO,
         format="%(message)s",
@@ -290,6 +290,7 @@ def main() -> None:
     }
     results_dir = get_paper_constants_dir()
     (results_dir / "robustness_analyses.json").write_text(json.dumps(summary, indent=2))
+    write_output_provenance(results_dir / "robustness_analyses.json")
 
     # --- LaTeX constants ---
     cm = chem["mri"]

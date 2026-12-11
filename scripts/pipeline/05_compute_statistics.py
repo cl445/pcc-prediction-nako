@@ -26,6 +26,7 @@ from pcc_analysis.config import (
     get_processed_dir,
 )
 from pcc_analysis.data_manager import CONFOUNDER_COLUMNS, FULL_STACK_JOINS
+from pcc_analysis.mri_blocks import MRI_BLOCKS
 
 # ── Configuration ──────────────────────────────────────────────────────────
 
@@ -90,24 +91,12 @@ MODALITIES: dict[str, dict[str, str | list[str]]] = {
         "exclude": ["ID"],
     },
     "MRI": {
-        "files": [
-            "mri_subcortical.parquet",
-            "mri_cortical_desikan_killiany.parquet",
-            "mri_cortical_destrieux.parquet",
-            "mri_cortical_julich.parquet",
-            "mri_cortical_yeo_networks.parquet",
-            "mri_cerebellar.parquet",
-        ],
+        "files": [f"{block.key}.parquet" for block in MRI_BLOCKS],
     },
 }
 
 MRI_SUBMODALITIES: dict[str, str] = {
-    "Desikan-Killiany": "mri_cortical_desikan_killiany.parquet",
-    "Destrieux": "mri_cortical_destrieux.parquet",
-    "Julich": "mri_cortical_julich.parquet",
-    "Yeo Networks": "mri_cortical_yeo_networks.parquet",
-    "Subcortical": "mri_subcortical.parquet",
-    "Cerebellar": "mri_cerebellar.parquet",
+    block.label: f"{block.key}.parquet" for block in MRI_BLOCKS
 }
 
 TABLE1_VARIABLES: dict[str, dict[str, str | int | dict[str, str]]] = {
@@ -193,15 +182,9 @@ def load_all_data(data_dir: Path) -> pd.DataFrame:
         else:
             print(f"  {fname}: NOT FOUND")
 
-    # MRI indicator: present in any atlas parquet, which is the definition
-    # data_manager._mri_participant_ids uses to select the cohort. An earlier
-    # version additionally required a non-null feature value, which excluded
-    # two participants who carry an all-null row in the Desikan-Killiany and
-    # Yeo files. Those two are in the analytic sample the model was fitted on
-    # (they drop out later, at the per-modality readiness intersection), so
-    # counting them out here made the descriptive tables describe a cohort of
-    # 19240 while the pipeline trained on one of 19242 — and the manuscript's
-    # participant flow, which subtracts one from the other, stopped adding up.
+    # MRI indicator: present in any MRI block parquet, which is the definition
+    # data_manager._mri_participant_ids uses to select the cohort. A block
+    # parquet holds only participants with data in that block.
     mri_files = MODALITIES["MRI"]["files"]
     mri_ids: set[object] = set()
     if isinstance(mri_files, list):
@@ -211,7 +194,7 @@ def load_all_data(data_dir: Path) -> pd.DataFrame:
                 mdf = pd.read_parquet(fpath, columns=["ID"])
                 mri_ids.update(mdf["ID"].values)
     df["has_mri"] = df["ID"].isin(mri_ids)
-    print(f"  MRI data: {len(mri_ids):,} participants in an atlas parquet")
+    print(f"  MRI data: {len(mri_ids):,} participants in an MRI block parquet")
 
     print(f"\nTotal merged: {len(df):,} rows, {len(df.columns)} columns")
     return preprocess_data(df)
@@ -300,6 +283,19 @@ def compare_groups_continuous(g1: pd.Series, g2: pd.Series) -> dict[str, Any]:
     }
 
 
+def compare_groups_binary(
+    g1: pd.Series, g2: pd.Series, positive_value: Any = 1
+) -> dict[str, Any]:
+    """Test of the proportion a binary row displays.
+
+    The row shows the share with ``positive_value``. A column with further
+    codes is reduced to that dichotomy first, so the p-value belongs to the
+    two percentages printed next to it and not to the full coding.
+    """
+    v1, v2 = g1.dropna(), g2.dropna()
+    return compare_groups_categorical(v1 == positive_value, v2 == positive_value)
+
+
 def compare_groups_categorical(g1: pd.Series, g2: pd.Series) -> dict[str, Any]:
     v1, v2 = g1.dropna(), g2.dropna()
     all_cats = set(v1.unique()) | set(v2.unique())
@@ -365,7 +361,7 @@ def generate_table1(df: pd.DataFrame) -> tuple[str, dict[str, Any]]:
             pv = var_config.get("positive_value", 1)
             sn = compute_binary_stats(pcc_neg[col], pv)
             sp = compute_binary_stats(pcc_pos[col], pv)
-            cmp = compare_groups_categorical(pcc_neg[col], pcc_pos[col])
+            cmp = compare_groups_binary(pcc_neg[col], pcc_pos[col], pv)
             neg_str = f"{sn['n_positive']:,} ({sn['pct_positive']:.1f}\\%)"
             pos_str = f"{sp['n_positive']:,} ({sp['pct_positive']:.1f}\\%)"
             latex_rows.append(
@@ -613,7 +609,7 @@ def generate_table3_mri_selection(df: pd.DataFrame) -> tuple[str, dict[str, Any]
             pv = vc.get("positive_value", 1)
             sn = compute_binary_stats(mri_no[col], pv)
             sy = compute_binary_stats(mri_yes[col], pv)
-            cmp = compare_groups_categorical(mri_no[col], mri_yes[col])
+            cmp = compare_groups_binary(mri_no[col], mri_yes[col], pv)
             latex_rows.append(
                 f"  {var_name} & {sn['n_positive']:,} ({sn['pct_positive']:.1f}\\%) & {sy['n_positive']:,} ({sy['pct_positive']:.1f}\\%) & {format_pvalue(cmp['chi2_pvalue'])} \\\\"
             )

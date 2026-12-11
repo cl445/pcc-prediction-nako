@@ -55,6 +55,7 @@ from sklearn.metrics import (
 
 from pcc_analysis.config import get_results_dir
 from pcc_analysis.evaluation import expected_calibration_error
+from pcc_analysis.mri_blocks import MRI_BLOCK_KEYS, MRI_BLOCK_SHORT_LABELS
 
 # ── Display names for modality labels ──────────────────────────────────────
 
@@ -68,22 +69,10 @@ DISPLAY_NAMES = {
     "cardiovascular": "Cardiovascular",
     "lung_function": "Lung Function",
     "mental_health": "Mental Health",
-    "mri_desikan": "MRI Desikan",
-    "mri_destrieux": "MRI Destrieux",
-    "mri_julich": r"MRI J\"ulich",
-    "mri_yeo": "MRI Yeo",
-    "mri_subcortical": "MRI Subcortical",
-    "mri_cerebellar": "MRI Cerebellar",
+    **MRI_BLOCK_SHORT_LABELS,
 }
 
-MRI_MODALITIES = {
-    "mri_desikan",
-    "mri_destrieux",
-    "mri_julich",
-    "mri_yeo",
-    "mri_subcortical",
-    "mri_cerebellar",
-}
+MRI_MODALITIES = set(MRI_BLOCK_KEYS)
 
 COLOR_MRI = "#4682B4"
 COLOR_OTHER = "#D2691E"

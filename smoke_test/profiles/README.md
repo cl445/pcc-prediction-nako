@@ -6,7 +6,7 @@ data, so it is worth being precise about what it holds.
 
 ## What it contains
 
-Per column, across 28 modalities and 928 variables:
+Per column, across 31 modalities and 1166 variables:
 
 - `dtype`, and for integers the pandas dtype, so the generator reproduces the
   column's domain rather than only its range

@@ -396,23 +396,41 @@ tolerance (max 2 missing) are applied during scoring.
 
 ---
 
-## MRI (6 atlases)
+## MRI (nine blocks)
 
-**599 features**
+**832 features**
 
-Raw regional brain volumes from FreeSurfer parcellations:
+The NAKO delivers its derived neuro-MRI data as nine datasets, each from one
+tool for one measure and one parcellation. Each dataset is one block with its
+own base learner. The assignment of variables to blocks is the one in the
+NAKO data dictionary (`data_processing/mri_variables.csv`, written by
+`scripts/build_mri_variable_map.py`); the list of blocks is
+`pcc_analysis.mri_blocks.MRI_BLOCKS`.
 
-| Atlas | Features | Content |
-|-------|----------|---------|
-| Desikan-Killiany | 68 | Cortical volumes |
-| Destrieux | 187 | Cortical gyri/sulci |
-| Julich | 50 | Cytoarchitectonic regions |
-| Yeo 7-Network | 96 | Functional networks |
-| Subcortical | 186 | White matter + subcortical |
-| Cerebellar | 12 | Cerebellum |
+| Block | Key | Features | Software |
+|-------|-----|----------|----------|
+| Cortical thickness, Desikan-Killiany | `mri_desikan_thickness` | 70 | FreeSurfer 7.1 |
+| Cortical surface area, Desikan-Killiany | `mri_desikan_area` | 70 | FreeSurfer 7.1 |
+| Cortical volume, Desikan-Killiany (surface-based) | `mri_desikan_volume` | 68 | FreeSurfer 7.1 |
+| Segmentation volumes (aseg) | `mri_segmentation` | 56 | FreeSurfer 7.1 |
+| Grey-matter volume, Desikan-Killiany | `mri_desikan_cat12` | 68 | CAT12.8 |
+| Grey-matter volume, Destrieux | `mri_destrieux` | 150 | CAT12.8 |
+| Grey-matter volume, Schaefer 100 parcels | `mri_schaefer` | 100 | CAT12.8 |
+| Grey-matter volume, JulichBrain | `mri_julich` | 248 | CAT12.8 |
+| White-matter lesion number and volume | `mri_wm_lesions` | 2 | FSL-BIANCA (T1 and FLAIR) |
 
-All features are continuous (mm³).  Cleaning handles missingness markers,
-sentinel NA codes, empty row/column removal, and dtype optimisation.
+Nine delivered variables enter no block: the intracranial volume (the
+adjustment covariate) and its two ratios, the brain-mask volume, three
+surface-defect counts, and the two "unknown region" volumes
+(`EXCLUDED_MRI_VARIABLES`).
+
+Cleaning handles missingness markers, sentinel NA codes, empty row/column
+removal, and dtype optimisation. Negative values are set to missing: every
+variable is a volume, area, thickness or count, and the exports carry -4 and
+-1 as failure codes in some cells without the missingness marker being set.
+
+A participant who lacks one block (a failed surface reconstruction, say)
+stays in the sample; that block is passed to the meta-learner as missing.
 
 ### ICV correction (residual method)
 
@@ -442,18 +460,10 @@ method).
 
 ### Dimensionality reduction
 
-PCA (retaining 95 % of variance) is applied to atlases with >20 features
-after orthogonalisation.  The cerebellar atlas (12 features) skips PCA
-and relies solely on elastic net regularisation in the classifier.
-
-| Atlas | Features | PCA |
-|-------|----------|-----|
-| Desikan-Killiany | 68 | Yes |
-| Destrieux | 187 | Yes |
-| Julich | 50 | Yes |
-| Subcortical | 186 | Yes |
-| Yeo 7-Network | 96 | Yes |
-| Cerebellar | 12 | No |
+PCA (retaining 95 % of variance) is applied after orthogonalisation to every
+block with more than 20 features, which is all of them except the
+white-matter-lesion block. That block has two right-skewed variables, which
+enter on the log scale and rely on the regularisation of the classifier.
 
 No pipeline carries a separate feature-selection step.  It would be a poor
 fit for the MRI modalities in particular: brain regional volumes are highly

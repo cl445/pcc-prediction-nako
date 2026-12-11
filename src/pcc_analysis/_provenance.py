@@ -142,7 +142,7 @@ def collect_provenance(repo_root: Path | None = None) -> dict[str, Any]:
         repo_root = Path(__file__).resolve().parents[2]
 
     try:
-        pcc_version: str | None = version("pcc-analysis")
+        pcc_version: str | None = version("pcc-prediction-nako")
     except PackageNotFoundError:
         pcc_version = None
 
@@ -196,3 +196,16 @@ def write_provenance(
         logger.warning("Could not write provenance to %s", path, exc_info=True)
         return None
     return path
+
+
+def write_output_provenance(output_path: Path) -> Path | None:
+    """Record which code produced one output file, in a file beside it.
+
+    ``results/x.json`` gets ``results/x.provenance.json``. A supplementary
+    script writes a handful of numbers that end up in a manuscript; the run
+    directories of the pipeline carry their provenance already, these
+    outputs did not, so a number could not be traced to a commit.
+    """
+    return write_provenance(
+        output_path.parent, filename=f"{output_path.stem}.provenance.json"
+    )

@@ -41,6 +41,8 @@ from rich.console import Console
 from rich.logging import RichHandler
 from rich.table import Table
 
+from pcc_analysis._cli import parse_no_arguments
+from pcc_analysis._provenance import write_output_provenance
 from pcc_analysis.config import get_paper_constants_dir, get_processed_dir
 from pcc_analysis.data_manager import load_pipeline_data
 from pcc_analysis.sensitivity import (
@@ -162,6 +164,7 @@ def _shrink_cell(shrinkage: float | None) -> str:
 
 
 def main() -> None:
+    parse_no_arguments(__doc__)
     logging.basicConfig(
         level=logging.INFO,
         format="%(message)s",
@@ -228,8 +231,18 @@ def main() -> None:
         ["mh_t0_pos", "mh_t1_pos", "mh_t2_pos"],
     )
 
-    shrink_persistence = _shrinkage(fit_a, fit_b)
-    shrink_traj = _shrinkage(fit_a, fit_c)
+    # Models B and C drop participants without a later assessment. The
+    # shrinkage compares each with the T0-only model refitted on its own
+    # participants, so it measures the adjustment and not the change of sample.
+    rows_b, rows_c = X_b.dropna().index, X_c.dropna().index
+    reference_b = _try_odds_ratios(
+        "A on the sample of B", y.loc[rows_b], X_a.loc[rows_b], ["mh_t0_pos"]
+    )
+    reference_c = _try_odds_ratios(
+        "A on the sample of C", y.loc[rows_c], X_a.loc[rows_c], ["mh_t0_pos"]
+    )
+    shrink_persistence = _shrinkage(reference_b, fit_b)
+    shrink_traj = _shrinkage(reference_c, fit_c)
 
     model_a: dict[str, Any] = {"estimable": fit_a is not None}
     if fit_a is not None:
@@ -270,9 +283,13 @@ def main() -> None:
     # it carries its own marker: either end going unestimable leaves the
     # shrinkage undefined even where the other model is fine.
     shrinkage: dict[str, Any] = {"estimable": shrink_traj is not None}
-    if fit_a is not None and fit_c is not None:
+    if reference_c is not None and fit_c is not None:
+        t0_reference = reference_c["mh_t0_pos"]
         shrinkage |= {
-            "logit_coef_t0_only": fit_a["mh_t0_pos"].log_odds,
+            "n": t0_reference.n,
+            "or_t0_only_same_sample": t0_reference.point,
+            "ci_95_t0_only_same_sample": [t0_reference.ci_lo, t0_reference.ci_hi],
+            "logit_coef_t0_only": t0_reference.log_odds,
             "logit_coef_t0_trajectory_adjusted": fit_c["mh_t0_pos"].log_odds,
             "shrink_ratio": shrink_traj,
         }
@@ -291,6 +308,7 @@ def main() -> None:
 
     out_path = get_paper_constants_dir() / "mh_trajectory_adjustment.json"
     out_path.write_text(json.dumps(summary, indent=2))
+    write_output_provenance(out_path)
 
     tbl = Table(
         title="Baseline-MH OR under T0-only / +T2 / full T0+T1+T2 trajectory",

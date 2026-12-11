@@ -431,9 +431,9 @@ def test_block_ablation_oos_skips_a_run_without_the_block(
 
 
 def test_resolve_ablation_blocks_collects_every_prefixed_modality() -> None:
-    names = ["demographics", "mri_desikan", "ses", "mri_yeo", "mental_health"]
+    names = ["demographics", "mri_julich", "ses", "mri_schaefer", "mental_health"]
     assert resolve_ablation_blocks(names, {"mri": "mri_"}) == {
-        "mri": ["mri_desikan", "mri_yeo"]
+        "mri": ["mri_julich", "mri_schaefer"]
     }
 
 

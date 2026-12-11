@@ -75,8 +75,9 @@ BASELINE_MH_MODALITY = "mental_health"
 SHAP_BOOTSTRAP_ITERATIONS = 1000
 
 # Primary transfer success criterion — TOST-style performance
-# equivalence on the three literature-standard transportability metrics
-# (Steyerberg 2019; Van Calster 2019; TRIPOD-AI).  The target-cohort
+# equivalence on the three usual transportability metrics (Steyerberg 2019;
+# Van Calster 2019; TRIPOD-AI). The metrics come from that literature; the
+# width of the bands is this study's own convention.  The target-cohort
 # 95 % CI must lie entirely inside the margin band for a PASS.
 TOST_DELTA_ROC_AUC_MARGIN = 0.03
 """Two-sided margin for |target ROC-AUC − source ROC-AUC|.
@@ -97,8 +98,12 @@ TOST_CALIBRATION_INTERCEPT_BAND = (-0.05, 0.05)
 (ideal = 0.0).  On the logit scale; practitioner-facing equivalent to
 ~±1 percentage point of mean-predicted vs. observed prevalence."""
 
-CALIB_BOOTSTRAP_ITERATIONS = 1000
-"""Bootstrap resamples for target calibration-slope/intercept 95 % CIs."""
+CALIB_BOOTSTRAP_ITERATIONS = 100_000
+"""Bootstrap resamples for target calibration-slope/intercept 95 % CIs.
+
+The intercept's upper limit sits on the edge of its equivalence band. At
+1000 resamples it moves with the seed by about 0.0014, at 10 000 still by
+about 0.0006; 100 000 brings that below 0.0002 (DECISIONS §2.30)."""
 """Number of resamples for the SHAP-share 95 % CI bootstrap.
 
 Used for both the source (MRI) and target (non-MRI) CI computations,
@@ -244,7 +249,7 @@ def _warn_on_source_device(from_run: Path, source_config: dict[str, str]) -> Non
     predicts across backends, and this run's own numbers are computed here,
     so recording the local device is correct. The transport panel, however,
     subtracts this run's metrics from the source run's against a
-    pre-specified equivalence margin, and refuses that subtraction across
+    fixed equivalence margin, and refuses that subtraction across
     devices — which it reaches a minute of bootstrap later.
     """
     source_device = source_config.get("device", "").strip()
@@ -509,13 +514,18 @@ def _bootstrap_target_calibration(
     y_pred: np.ndarray,
     n_bootstrap: int = CALIB_BOOTSTRAP_ITERATIONS,
     random_state: int | None = None,
+    stratify: bool = False,
 ) -> dict[str, tuple[float, float]]:
-    """Stratified bootstrap 95 % CIs for calibration slope and intercept.
+    """Bootstrap 95 % CIs for calibration slope and intercept.
 
     Mirrors the logistic-regression calibration formulation used in
     ``EvaluationMetrics._calibration_metrics`` so the point estimates
-    are comparable.  Stratified resampling keeps class balance stable
-    per resample.
+    are comparable.  Resampling is unstratified: with a slope near 1 the
+    intercept is roughly logit(observed prevalence) minus the mean
+    predicted logit, and drawing positives and negatives separately would
+    hold the observed prevalence fixed and remove part of the variation the
+    interval is meant to express (DECISIONS §2.30).  ``stratify=True``
+    reproduces the scheme of runs before that change.
     """
     from sklearn.linear_model import LogisticRegression
 
@@ -527,9 +537,12 @@ def _bootstrap_target_calibration(
     slopes: list[float] = []
     intercepts: list[float] = []
     for _ in range(n_bootstrap):
-        pos_sample = rng.choice(pos_idx, size=len(pos_idx), replace=True)
-        neg_sample = rng.choice(neg_idx, size=len(neg_idx), replace=True)
-        idx = np.concatenate([pos_sample, neg_sample])
+        if stratify:
+            pos_sample = rng.choice(pos_idx, size=len(pos_idx), replace=True)
+            neg_sample = rng.choice(neg_idx, size=len(neg_idx), replace=True)
+            idx = np.concatenate([pos_sample, neg_sample])
+        else:
+            idx = rng.choice(len(y_true), size=len(y_true), replace=True)
         proba = np.clip(y_pred[idx], 1e-7, 1 - 1e-7)
         logits = np.log(proba / (1 - proba)).reshape(-1, 1)
         y_b = y_true[idx]
@@ -566,7 +579,7 @@ def _performance_equivalence_check(
     """Primary transfer success criterion — TOST on three metrics.
 
     Each sub-test passes when the target-cohort 95 % CI lies *entirely
-    inside* the pre-specified equivalence band.  The overall PASS
+    inside* the equivalence band fixed at module top.  The overall PASS
     requires all three sub-tests to pass (conservative conjunction).
     """
     # ROC-AUC: target CI ⊂ [source − margin, source + margin]
@@ -796,14 +809,13 @@ def main() -> None:
 
     # --- Primary success criterion: TOST performance equivalence ---
     # Target-cohort 95 % CIs for ROC-AUC (from evaluate_model_comprehensive)
-    # plus a fresh stratified bootstrap for calibration slope/intercept.
-    # All three intervals must lie entirely inside the pre-specified
-    # equivalence bands (margins defined at module top) for the overall
-    # transfer PASS.  This is the literature-standard transportability
-    # criterion (Steyerberg 2019; Van Calster 2019); the earlier
-    # SHAP-share CI-overlap check is demoted to descriptive output
-    # below because it becomes structurally conservative at the large
-    # N available in the non-MRI arm.
+    # plus a fresh unstratified bootstrap for calibration slope/intercept.
+    # All three intervals must lie entirely inside the equivalence bands
+    # (margins defined at module top) for the overall transfer PASS.  The
+    # metrics are the usual transportability measures (Steyerberg 2019;
+    # Van Calster 2019), the bands this study's own. The overlap of the
+    # SHAP-share intervals is descriptive output below and not a gate: it
+    # becomes structurally conservative at the large N of the non-MRI arm.
     console.print(
         f"[bold]Bootstrapping target calibration CIs "
         f"({CALIB_BOOTSTRAP_ITERATIONS} resamples)..."
@@ -892,6 +904,7 @@ def main() -> None:
         **transfer_config,
         "n_bootstrap_shap": SHAP_BOOTSTRAP_ITERATIONS,
         "n_bootstrap_calibration": CALIB_BOOTSTRAP_ITERATIONS,
+        "calibration_bootstrap": "unstratified",
         "metrics": {k: _to_json(v) for k, v in evaluation["metrics"].items()},
         "confidence_intervals": {k: [float(v[0]), float(v[1])] for k, v in ci.items()}
         if ci
@@ -942,8 +955,8 @@ def main() -> None:
         f"{int_info['equivalence_band'][1]:+.2f}]   "
         f"{'[green]PASS' if int_info['pass'] else '[red]FAIL'}"
     )
-    # SHAP-share CI overlap is now descriptive-only; keep a one-line
-    # note for the operator but do NOT treat it as a gate.
+    # SHAP-share CI overlap is descriptive: a one-line note for the
+    # operator, not a gate.
     mh_overlap = overlap.get("baseline_mh_cis_overlap")
     if mh_overlap is not None:
         src_ci_mh = overlap.get("baseline_mh_source_ci") or [float("nan")] * 2

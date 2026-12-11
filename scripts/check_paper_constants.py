@@ -200,13 +200,19 @@ class Artifacts:
         return float(getattr(values, stat)())
 
     def mri_standalone(self, run: str, how: str) -> float:
-        """Smallest or largest fold-mean ROC-AUC across the six atlases."""
+        """Smallest or largest fold-mean ROC-AUC across the MRI blocks."""
         frame = self._run_csv(run, "modality_scores_cv.csv")
         mri = frame[frame["modality"].str.startswith("mri_")]
         return float(getattr(mri.groupby("modality")["roc_auc"].mean(), how)())
 
     def incremental(self, run: str, modality: str, column: str) -> float:
-        frame = self._run_csv(run, "incremental_performance.csv")
+        """Held-out gain of one modality over the demographics-only model.
+
+        Read from the out-of-sample file. ``incremental_performance.csv``
+        scores the two-input model on the rows it was trained on, where every
+        input appears to add something.
+        """
+        frame = self._run_csv(run, "incremental_performance_oos.csv")
         return float(frame.loc[frame["modality"] == modality, column].iloc[0])
 
     def operating_point(self, run: str, point: str, column: str) -> float:
@@ -304,7 +310,7 @@ def _mh_share_ci(side: str, bound: int | None) -> Source:
 
 def _sex_roc(how: str) -> Source:
     def read(a: Artifacts) -> float:
-        results = a.const("mri_positive_control.json", "results")
+        results = a.const("mri_positive_control.json", "feature_level")
         values = [v["sex"]["roc_auc"] for k, v in results.items() if k != "combined"]
         return min(values) if how == "min" else max(values)
 
@@ -425,6 +431,41 @@ MAPPING: dict[str, Source] = {
     "resSesShap": lambda a: a.shap_share("primary", "ses"),
     "resMRIshapMax": lambda a: a.mri_shap("primary", "max"),
     "resMRIshapSum": lambda a: a.mri_shap("primary", "sum"),
+    # --- MRI-only stack, and discrimination against mixed controls ----------
+    "resMriOnlyRoc": lambda a: a.metric("mri_only", "roc_auc"),
+    "resMriOnlyRoclo": lambda a: a.ci("mri_only", "roc_auc_ci", 0),
+    "resMriOnlyRochi": lambda a: a.ci("mri_only", "roc_auc_ci", 1),
+    "resMriOnlyPr": lambda a: a.metric("mri_only", "pr_auc"),
+    "resMriOnlyPermNullMean": lambda a: a.run_json(
+        "mri_only", "meta_permutation_test.json", "perm_mean"
+    ),
+    "resMriOnlyPermP": lambda a: a.run_json(
+        "mri_only", "meta_permutation_test.json", "p_value"
+    ),
+    "resMriOnlyNoDmlRoc": lambda a: a.metric("mri_only_no_dml", "roc_auc"),
+    "resMriOnlyNoDmlRoclo": lambda a: a.ci("mri_only_no_dml", "roc_auc_ci", 0),
+    "resMriOnlyNoDmlRochi": lambda a: a.ci("mri_only_no_dml", "roc_auc_ci", 1),
+    "resMixedRoc": lambda a: a.metric("mixed_controls", "roc_auc"),
+    "resMixedRoclo": lambda a: a.ci("mixed_controls", "roc_auc_ci", 0),
+    "resMixedRochi": lambda a: a.ci("mixed_controls", "roc_auc_ci", 1),
+    "resMixedPr": lambda a: a.metric("mixed_controls", "pr_auc"),
+    "resMixedSlope": lambda a: a.metric("mixed_controls", "calibration_slope"),
+    "resMixedECE": lambda a: a.metric("mixed_controls", "ece"),
+    "resMixedMHroc": lambda a: a.modality_score(
+        "mixed_controls", "mental_health", "roc_auc", "mean"
+    ),
+    "resMixedMriBestRoc": lambda a: a.modality_score(
+        "mixed_controls", "mri_desikan_cat12", "roc_auc", "mean"
+    ),
+    "resMriBestRoc": lambda a: a.modality_score(
+        "primary", "mri_desikan_cat12", "roc_auc", "mean"
+    ),
+    "resMriBestRocSD": lambda a: a.modality_score(
+        "primary", "mri_desikan_cat12", "roc_auc", "std"
+    ),
+    "resMriSchaeferRoc": lambda a: a.modality_score(
+        "primary", "mri_schaefer", "roc_auc", "mean"
+    ),
     # --- Neurocognitive subtype ---------------------------------------------
     "resNeuroN": lambda a: a.n("neurocog"),
     "resNeuroPrev": lambda a: a.prevalence_pct("neurocog"),
@@ -950,6 +991,9 @@ class Row:
     error: str = ""
 
 
+_UNRESOLVED = (KeyError, IndexError, FileNotFoundError, StopIteration)
+
+
 def compare(
     constants: list[Constant], after: Artifacts, before: Artifacts | None
 ) -> list[Row]:
@@ -972,12 +1016,18 @@ def compare(
             continue
         try:
             new = resolve(constant, after)
-            old = resolve(constant, before) if before else None
-        except (KeyError, IndexError, FileNotFoundError, StopIteration) as exc:
+        except _UNRESOLVED as exc:
             rows.append(
                 Row(constant, None, None, "ERROR", f"{type(exc).__name__}: {exc}")
             )
             continue
+        # The earlier artifacts may predate a constant or store it under
+        # another layout. That leaves the before-value unknown; the check
+        # against the current artifacts still stands.
+        try:
+            old = resolve(constant, before) if before else None
+        except _UNRESOLVED:
+            old = None
         if new is None:
             rows.append(Row(constant, None, None, "UNMAPPED"))
             continue
@@ -1117,6 +1167,12 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    if not args.paper_constants.is_file():
+        # The manuscript sources are not part of this repository.
+        raise SystemExit(
+            f"No manuscript constants at {args.paper_constants}. This check "
+            "needs the manuscript sources; pass --paper-constants."
+        )
     constants = read_paper_constants(args.paper_constants)
     paper = {c.name: c.body for c in constants}
 

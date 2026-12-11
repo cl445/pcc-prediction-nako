@@ -73,10 +73,18 @@ def test_missing_components_resolve_to_not_positive() -> None:
     assert composite_mh_positive(frame).tolist() == [0, 0, 1]
 
 
-def test_the_mini_column_is_optional() -> None:
-    """Follow-up waves carry no MINI; it is administered at baseline only."""
+def test_a_frame_without_the_mini_column_is_an_error() -> None:
+    """A lost column must not turn the composite into the scale-only indicator."""
     frame = _mh_frame(phq9_sum=[12, 2], gad7_sum=[1, 1])
-    assert composite_mh_positive(frame).tolist() == [1, 0]
+    with pytest.raises(KeyError, match="mini_major_depression"):
+        composite_mh_positive(frame)
+
+
+def test_the_scale_only_indicator_ignores_the_mini() -> None:
+    frame = _mh_frame(
+        phq9_sum=[12, 2, 0], gad7_sum=[1, 1, 0], mini_major_depression=[0, 0, 1]
+    )
+    assert composite_mh_positive(frame, include_mini=False).tolist() == [1, 0, 0]
 
 
 def test_confounder_design_drops_one_centre_level() -> None:

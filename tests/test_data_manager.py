@@ -20,6 +20,7 @@ from pcc_analysis.data_manager import (
     LEAN_STACK_MODALITIES,
     load_pipeline_data,
 )
+from pcc_analysis.mri_blocks import MRI_BLOCK_KEYS
 
 
 @pytest.fixture
@@ -123,14 +124,7 @@ def processed_dir(tmp_path: Path) -> Path:
 
     # MRI modalities — only available for IDs 0-49 (half the sample).
     mri_ids = pd.Series(range(50), name="nako_id")
-    mri_files = (
-        "mri_cortical_desikan_killiany",
-        "mri_cortical_destrieux",
-        "mri_cortical_julich",
-        "mri_cortical_yeo_networks",
-        "mri_subcortical",
-        "mri_cerebellar",
-    )
+    mri_files = MRI_BLOCK_KEYS
     for name in mri_files:
         df = pd.DataFrame(
             {
@@ -165,9 +159,23 @@ def test_mri_full_is_default_shape(processed_dir: Path) -> None:
     assert set(y.index).issubset(set(range(50)))  # MRI-only participants
     # Full stack should include MRI modalities.
     mri_keys = {k for k in X_dict if k.startswith("mri_")}
-    assert len(mri_keys) == 6, f"expected 6 MRI modalities, got {mri_keys}"
+    assert mri_keys == set(MRI_BLOCK_KEYS)
     assert "cognitive" in X_dict
     assert "lab_values" in X_dict
+    assert conf.shape[1] == 3
+
+
+def test_mri_only_stack_keeps_the_sample_of_the_full_stack(
+    processed_dir: Path,
+) -> None:
+    y_full, _, _ = load_pipeline_data(
+        processed_dir=processed_dir, cohort="mri", stack_variant="full"
+    )
+    y, X_dict, conf = load_pipeline_data(
+        processed_dir=processed_dir, cohort="mri", stack_variant="mri"
+    )
+    assert set(X_dict) == set(MRI_BLOCK_KEYS)
+    assert y.index.equals(y_full.index)
     assert conf.shape[1] == 3
 
 
@@ -307,7 +315,7 @@ def test_pool_full_raises(processed_dir: Path) -> None:
 # --- supplementary joins onto existing modalities ---
 #
 # Both the baseline PHQ-9 items and the tobacco block arrived after the
-# Lean stack was pre-specified, and both are joined onto modalities that
+# Lean stack was fixed, and both are joined onto modalities that
 # are themselves part of it. Nothing raises when that gating is removed,
 # so the tests below are the only thing standing between a one-line edit
 # and a Lean Universal Classifier that silently depends on variables

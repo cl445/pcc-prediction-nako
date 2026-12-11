@@ -461,7 +461,7 @@ def create_medical_history_preprocessor() -> ModalityPreprocessor:
       the same), ``number_medications`` and ``polypharmacy`` (zero-
       variance / heavy-skew aggregates of the medication binaries),
       ``has_cv_procedure`` (perfectly collinear with
-      ``number_cv_procedures`` per the 2026-04-27 audit profile),
+      ``number_cv_procedures``),
       ``has_cancer_history`` (highly collinear with
       ``number_cancers``).
     - **Near-constant medication binaries**: medications endorsed by
@@ -565,8 +565,9 @@ def create_mental_health_preprocessor() -> ModalityPreprocessor:
             # phq9 case).
             "phq9_severity_category",
             "gad7_severity_category",
-            # Imputed version of MINI diagnosis (keep original)
-            "mini_major_depression_imputed",
+            # MINI diagnosis with the impairment criterion added: a stricter
+            # variant of mini_major_depression, which is kept.
+            "mini_major_depression_impaired",
             # Constant (value 8 for all participants) — zero variance
             "depression_incidence",
             # Reconstructed from the nine baseline PHQ-9 items and identical

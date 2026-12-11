@@ -10,12 +10,12 @@ abstract: >-
   cross-validation with per-modality base learners, DML orthogonalisation,
   and an XGBoost meta-learner.
 type: software
-version: 1.2.1
+version: 1.3.0
 license: MIT
 identifiers:
   - type: doi
     value: 10.64898/2026.09.09.26362611
-    description: The medRxiv preprint this pipeline underlies (version 1, posted 2026-09-10)
+    description: The medRxiv preprint this pipeline underlies (first posted 2026-09-10)
 repository-code: https://github.com/cl445/pcc-prediction-nako
 url: https://github.com/cl445/pcc-prediction-nako
 authors:
@@ -104,13 +104,13 @@ authors:
 preferred-citation:
   type: article
   title: >-
-    Pre-Infection Mental Health, but Not Brain Volumetry, Predicts Risk of Post-COVID Condition: A Population-Based Cohort Study in the German National Cohort (NAKO)
+    Pre-Infection Brain Structure Carries Little Information About Post-COVID Condition Whereas Depression and Anxiety Predict It: A Population-Based Cohort Study in the German National Cohort (NAKO)
   journal: medRxiv
   year: 2026
   month: 9
   doi: 10.64898/2026.09.09.26362611
   url: https://doi.org/10.64898/2026.09.09.26362611
-  notes: Preprint, version 1, posted 2026-09-10, not peer reviewed
+  notes: Preprint, first posted 2026-09-10, not peer reviewed
   license: CC-BY-4.0
   authors:
     - family-names: Flint

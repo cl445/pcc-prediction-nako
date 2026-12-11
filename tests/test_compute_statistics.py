@@ -123,8 +123,8 @@ def test_an_absent_modality_parquet_is_reported_as_unavailable(
 def test_a_partial_mri_delivery_does_not_report_a_full_count(
     data_dir: Path,
 ) -> None:
-    """Summing the atlases that happen to be present would look complete."""
-    for name, cols in (("mri_subcortical", 3), ("mri_cerebellar", 2)):
+    """Summing the blocks that happen to be present would look complete."""
+    for name, cols in (("mri_julich", 3), ("mri_wm_lesions", 2)):
         pd.DataFrame(
             {"ID": _IDS, **{f"{name}_{i}": [1.0] * N for i in range(cols)}}
         ).to_parquet(data_dir / f"{name}.parquet", index=False)

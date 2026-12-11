@@ -47,6 +47,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "MH_POSITIVE_CUTOFF",
     "OddsRatio",
+    "baseline_mental_health",
     "build_confounder_design",
     "composite_mh_positive",
     "e_value_from_rr",
@@ -82,27 +83,56 @@ MH_POSITIVE_CUTOFF: int = 10
 """Standard clinical cut-off for both the PHQ-9 and the GAD-7 sum score."""
 
 
-def composite_mh_positive(frame: pd.DataFrame) -> pd.Series:
+MINI_DIAGNOSIS_COLUMN = "mini_major_depression"
+
+
+def composite_mh_positive(
+    frame: pd.DataFrame, *, include_mini: bool = True
+) -> pd.Series:
     """Composite binary baseline mental-health positivity.
 
     Positive if any of: PHQ-9 sum at or above the cut-off, GAD-7 sum at or
     above the cut-off, MINI major depression. A missing component counts as
-    not positive, which is the conservative direction: it can only move the
-    exposed group toward the unexposed one and thus attenuate the estimated
-    association, never inflate it.
+    not positive, which is the conservative direction within a cohort: it can
+    only move the exposed group toward the unexposed one and thus attenuate
+    the estimated association, never inflate it.
 
-    The MINI column is optional because the instrument is administered at
-    baseline only, so frames built from a follow-up wave do not carry it.
+    With ``include_mini=False`` the indicator rests on the two symptom scales
+    alone. The MINI diagnosis was derived for most screen-positive
+    participants of the extended examination and for few others, so across
+    cohorts the composite is ascertained unevenly and the scale-only version
+    is the comparable one.
+
+    A frame without the MINI column is an error unless the scale-only version
+    is asked for: falling back silently would hand a caller that lost the
+    column upstream the scale-only indicator under the composite's name.
     """
     phq = (frame["phq9_sum"] >= MH_POSITIVE_CUTOFF).fillna(False)
     gad = (frame["gad7_sum"] >= MH_POSITIVE_CUTOFF).fillna(False)
-    mini_raw = frame.get("mini_major_depression")
-    mini = (
-        mini_raw.fillna(0).astype(bool)
-        if mini_raw is not None
-        else pd.Series(False, index=frame.index)
-    )
+    if not include_mini:
+        return (phq | gad).astype(int)
+    if MINI_DIAGNOSIS_COLUMN not in frame.columns:
+        raise KeyError(
+            f"{MINI_DIAGNOSIS_COLUMN!r} is not in the frame. Pass the baseline "
+            "mental-health table (see baseline_mental_health), or "
+            "include_mini=False for the scale-only indicator."
+        )
+    mini = frame[MINI_DIAGNOSIS_COLUMN].fillna(0).astype(bool)
     return (phq | gad | mini).astype(int)
+
+
+def baseline_mental_health(index: pd.Index) -> pd.DataFrame:
+    """The baseline mental-health table for these participants, as processed.
+
+    Read from the parquet rather than taken from a loaded model stack: the
+    Lean stack withholds the MINI diagnosis from its predictors, and the
+    exposure of the association analyses must not depend on which stack a
+    script happened to load its sample through.
+    """
+    from pcc_analysis.data_manager import NakoDataManager, prepare_index
+
+    table = prepare_index(NakoDataManager().load_mental_health(), "mental health")
+    return table.reindex(index)
 
 
 def build_confounder_design(conf: pd.DataFrame) -> pd.DataFrame:

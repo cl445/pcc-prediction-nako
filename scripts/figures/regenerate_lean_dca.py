@@ -16,6 +16,8 @@ from _style import (  # configures matplotlib for PGF
 )
 from matplotlib.figure import Figure
 
+from pcc_analysis._cli import parse_no_arguments
+
 # --- Config ---
 MRI_PREDICTIONS = RUNS / "lean_mri" / "predictions.csv"
 NON_MRI_PREDICTIONS = RUNS / "lean_non_mri" / "predictions.csv"
@@ -43,6 +45,7 @@ def plot_lean_dca(mri_dca: pd.DataFrame, non_mri_dca: pd.DataFrame) -> Figure:
         non["threshold"],
         non["net_benefit"],
         color=CHOCOLATE,
+        linestyle="-.",
         linewidth=1.8,
         label="Lean (non-MRI cohort)",
     )
@@ -70,13 +73,14 @@ def plot_lean_dca(mri_dca: pd.DataFrame, non_mri_dca: pd.DataFrame) -> Figure:
     ax.set_xlabel("Threshold Probability")
     ax.set_ylabel("Net Benefit")
     ax.grid(alpha=0.2, linestyle="--")
-    ax.legend(loc="upper right", framealpha=0.9)
+    ax.legend(loc="upper right", frameon=False)
 
     fig.tight_layout()
     return fig
 
 
 def main() -> None:
+    parse_no_arguments(__doc__)
     mri_df = pd.read_csv(MRI_PREDICTIONS)
     non_df = pd.read_csv(NON_MRI_PREDICTIONS)
 

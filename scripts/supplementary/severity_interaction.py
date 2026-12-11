@@ -68,6 +68,8 @@ from rich.logging import RichHandler
 from rich.table import Table
 from statsmodels.tools.sm_exceptions import PerfectSeparationError
 
+from pcc_analysis._cli import parse_no_arguments
+from pcc_analysis._provenance import write_output_provenance
 from pcc_analysis.config import get_paper_constants_dir
 from pcc_analysis.data_manager import (
     CohortName,
@@ -77,6 +79,7 @@ from pcc_analysis.data_manager import (
     prepare_index,
 )
 from pcc_analysis.sensitivity import (
+    baseline_mental_health,
     build_confounder_design,
     composite_mh_positive,
     fit_linear_probability,
@@ -119,12 +122,25 @@ therefore an era contrast, not a variant assignment, and it is reported as
 such.
 """
 
+OUTCOME_WINDOW_END_MONTHS = 12
+"""Last month after the first infection that the symptom outcome refers to."""
+MIN_REINFECTION_GAP_MONTHS = 1
+"""Smallest gap in calendar months that counts as a second infection."""
+
 SEVERITY_AXES: dict[str, str] = {
     "acute_hospitalised": (
         "Hospitalised during the acute infection (ward or intensive care), "
         "self-reported in the Corona-2 survey."
     ),
-    "reinfected": ("Two or more reported SARS-CoV-2 infections, against exactly one."),
+    "reinfected": (
+        "A second SARS-CoV-2 infection within twelve months of the first, "
+        "that is before the end of the window the outcome refers to, against "
+        "no second infection in that time."
+    ),
+    "reinfected_any": (
+        "Two or more reported SARS-CoV-2 infections at any time before the "
+        "survey, against exactly one."
+    ),
     "omicron_era": (
         "First infection in or after January 2022, when Omicron became "
         "dominant in Germany, against an earlier first infection. A coarse "
@@ -153,7 +169,8 @@ def load_severity(index: pd.Index, processed_dir: Path | None = None) -> pd.Data
     return pd.DataFrame(
         {
             "acute_hospitalised": hospitalised.astype("Float64").astype(float),
-            "reinfected": (n_infections >= 2)
+            "reinfected": _reinfected_in_window(aligned, n_infections, months),
+            "reinfected_any": (n_infections >= 2)
             .astype("Float64")
             .where(n_infections.notna())
             .astype(float),
@@ -166,6 +183,36 @@ def load_severity(index: pd.Index, processed_dir: Path | None = None) -> pd.Data
         },
         index=index,
     )
+
+
+def _reinfected_in_window(
+    acute: pd.DataFrame, n_infections: pd.Series, first_months: pd.Series
+) -> pd.Series:
+    """Second infection before the end of the outcome window.
+
+    The outcome refers to months 4 to 12 after the first infection. A second
+    infection after that window cannot have shaped it, so it counts as none.
+    A reported reinfection without a usable date, or dated before or in the
+    month of the first infection, stays missing: two infections in one
+    calendar month are no more a plausible reinfection than a second one
+    before the first. Dates are known to the month, so a gap of twelve
+    calendar months covers real intervals of up to just under thirteen. Without the date column the count alone decides,
+    as it did before the date was extracted.
+    """
+    any_reinfection = (
+        (n_infections >= 2).astype("Float64").where(n_infections.notna()).astype(float)
+    )
+    if "second_infection_months" not in acute.columns:
+        return any_reinfection
+    second = (
+        pd.to_numeric(acute["second_infection_months"], errors="coerce")
+        .astype("Float64")
+        .astype(float)
+    )
+    gap = second - first_months
+    in_window = (gap <= OUTCOME_WINDOW_END_MONTHS).astype(float)
+    in_window = in_window.where(gap.notna() & (gap >= MIN_REINFECTION_GAP_MONTHS))
+    return in_window.where(any_reinfection == 1, any_reinfection)
 
 
 def _as_dict(model: OddsRatio) -> dict[str, Any]:
@@ -396,6 +443,10 @@ def fit_axis(
         strata[label] = {
             "n": n_stratum,
             "n_events": events,
+            # How many in the stratum carry the exposure. An odds ratio of one
+            # among the hospitalised reads differently once it is known to
+            # rest on a few dozen exposed participants.
+            "n_mh_positive": int((exposure[in_stratum] == 1).sum()),
             # Reported next to the odds ratio because it carries the first
             # alternative reading of any interaction found here: where the
             # outcome is already common, there is less room left for an
@@ -425,13 +476,13 @@ def fit_axis(
 
 
 def build_panel(cohort: CohortName, stack_variant: StackVariant) -> dict[str, Any]:
-    y, X, conf = load_pipeline_data(
+    y, _, conf = load_pipeline_data(
         target="bahmer",
         clean_controls=True,
         cohort=cohort,
         stack_variant=stack_variant,
     )
-    exposure = composite_mh_positive(X["mental_health"])
+    exposure = composite_mh_positive(baseline_mental_health(y.index))
     confounders = build_confounder_design(conf)
     severity = load_severity(y.index)
     timing = severity[TIMING]
@@ -543,6 +594,7 @@ def _render(name: str, panel: dict[str, Any]) -> Table:
 _TEX_AXIS_NAMES: dict[str, str] = {
     "acute_hospitalised": "Hosp",
     "reinfected": "Reinf",
+    "reinfected_any": "ReinfAny",
     "omicron_era": "Omicron",
 }
 
@@ -603,6 +655,9 @@ def _tex_constants(panels: dict[str, dict[str, Any]]) -> str:
             # macro is left undefined rather than emitted as a division that
             # never happened.
             prevalence = stratum["pcc_prevalence"]
+            if label == "exposed_to_severity":
+                macro(f"Sev{stem}NmhPositive", f"{stratum['n_mh_positive']}")
+            macro(f"Sev{stem}Events{suffix}", f"{stratum['n_events']}")
             if prevalence is not None:
                 macro(f"Sev{stem}Prev{suffix}", f"{100 * prevalence:.1f}")
             stratum_odds = stratum["mh_odds_ratio"]
@@ -633,6 +688,7 @@ def _format_p(p_value: float) -> str:
 
 
 def main() -> None:
+    parse_no_arguments(__doc__)
     logging.basicConfig(
         level=logging.INFO,
         format="%(message)s",
@@ -678,6 +734,7 @@ def main() -> None:
     out_dir = get_paper_constants_dir()
     out_path = out_dir / "severity_interaction.json"
     out_path.write_text(json.dumps(summary, indent=2))
+    write_output_provenance(out_path)
 
     tex_path = out_dir / "severity_interaction_tex.tex"
     tex_path.write_text(_tex_constants(panels))

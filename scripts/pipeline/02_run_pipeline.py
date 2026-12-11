@@ -154,14 +154,15 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--stack",
-        choices=["full", "lean"],
+        choices=["full", "lean", "mri"],
         default="full",
         help=(
-            "Model specification.  'full' = ten modalities incl. six MRI "
-            "atlases (primary analysis); 'lean' = four self-report "
+            "Model specification.  'full' = ten modalities incl. nine MRI "
+            "blocks (primary analysis); 'lean' = four self-report "
             "modalities (demographics, ses, medical_history, "
             "mental_health) = Lean Universal Classifier for cross-cohort "
-            "replication."
+            "replication; 'mri' = the brain-MRI blocks alone, on the sample "
+            "of the full stack."
         ),
     )
     parser.add_argument(

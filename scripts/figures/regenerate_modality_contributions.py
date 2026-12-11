@@ -12,6 +12,9 @@ from _style import (  # configures matplotlib for PGF
 )
 from matplotlib.figure import Figure
 
+from pcc_analysis._cli import parse_no_arguments
+from pcc_analysis.mri_blocks import MRI_BLOCK_KEYS, MRI_BLOCK_SHORT_LABELS
+
 # --- Config ---
 DATA_PATH = RUNS / "primary" / "modality_scores_cv.csv"
 
@@ -25,25 +28,17 @@ DISPLAY_NAMES = {
     "cardiovascular": "Cardiovascular",
     "lung_function": "Lung Function",
     "mental_health": "Mental Health",
-    "mri_desikan": "MRI Desikan",
-    "mri_destrieux": "MRI Destrieux",
-    "mri_julich": "MRI Jülich",
-    "mri_yeo": "MRI Yeo",
-    "mri_subcortical": "MRI Subcortical",
-    "mri_cerebellar": "MRI Cerebellar",
+    **MRI_BLOCK_SHORT_LABELS,
 }
 
-MRI_MODALITIES = {
-    "mri_desikan",
-    "mri_destrieux",
-    "mri_julich",
-    "mri_yeo",
-    "mri_subcortical",
-    "mri_cerebellar",
-}
+MRI_MODALITIES = set(MRI_BLOCK_KEYS)
 
 COLOR_MRI = STEEL_BLUE
 COLOR_OTHER = CHOCOLATE
+# The two hues are equally light, so the bars also differ in strength: in a
+# greyscale print the imaging rows stay the darker ones.
+ALPHA_MRI = 0.85
+ALPHA_OTHER = 0.4
 
 
 def load_data() -> pd.DataFrame:
@@ -72,6 +67,9 @@ def plot_single_metric(
     fig, ax = plt.subplots(figsize=(6.30, 4.5))
 
     positions = list(range(len(order)))
+    span_x = float(df[metric].max() - df[metric].min())
+    label_gap = 0.015 * span_x
+    right_edge = float(df[metric].min())
     for i, name in enumerate(order):
         subset = df[df["display_name"] == name][metric].to_numpy()
         is_mri = df[df["display_name"] == name]["is_mri"].iloc[0]
@@ -85,7 +83,7 @@ def plot_single_metric(
             [lo, hi],
             [i, i],
             color=color,
-            alpha=0.55,
+            alpha=ALPHA_MRI if is_mri else ALPHA_OTHER,
             linewidth=5.0,
             solid_capstyle="round",
             zorder=2,
@@ -96,8 +94,7 @@ def plot_single_metric(
             subset,
             np.full_like(subset, i, dtype=float),
             color="black",
-            alpha=0.75,
-            s=18,
+            s=9,
             zorder=3,
         )
 
@@ -112,34 +109,39 @@ def plot_single_metric(
             zorder=4,
         )
 
-        # Median annotation
+        # Median annotation, to the right of the row so that no marker of
+        # this or a neighbouring row runs through it.
         ax.text(
-            med,
-            i + 0.32,
+            hi + label_gap,
+            i,
             f"{med:.3f}",
-            ha="center",
-            va="bottom",
+            ha="left",
+            va="center",
             fontsize=7.5,
             color="black",
         )
+        right_edge = max(right_edge, hi)
 
     # Chance-level line
     if chance_line is not None:
         ax.axvline(x=chance_line, color="gray", linestyle="--", linewidth=0.8, zorder=0)
         ax.text(
-            chance_line - 0.002,
-            len(order) - 1.5,
+            chance_line,
+            1.01,
             "chance",
-            ha="right",
-            va="center",
-            fontsize=7.5,
-            color="gray",
-            rotation=90,
+            transform=ax.get_xaxis_transform(),
+            ha="center",
+            va="bottom",
+            fontsize=8,
+            color="dimgray",
         )
 
     ax.set_yticks(positions)
     ax.set_yticklabels(order)
-    ax.set_ylim(-0.6, len(order) - 0.3)
+    ax.set_ylim(-0.6, len(order) - 0.4)
+    # Room for the median annotations right of the widest row.
+    ax.set_xlim(right=right_edge + 0.12 * span_x)
+    ax.tick_params(axis="y", pad=4)
     ax.set_xlabel(ylabel)
     ax.grid(axis="x", alpha=0.2, linestyle="--")
 
@@ -148,8 +150,8 @@ def plot_single_metric(
     from matplotlib.patches import Patch
 
     legend_elements = [
-        Patch(facecolor=COLOR_OTHER, alpha=0.55, label="Non-imaging (min--max)"),
-        Patch(facecolor=COLOR_MRI, alpha=0.55, label="Brain MRI (min--max)"),
+        Patch(facecolor=COLOR_OTHER, alpha=ALPHA_OTHER, label="Non-imaging (min--max)"),
+        Patch(facecolor=COLOR_MRI, alpha=ALPHA_MRI, label="Brain MRI (min--max)"),
         Line2D(
             [0],
             [0],
@@ -171,13 +173,14 @@ def plot_single_metric(
             label="Median",
         ),
     ]
-    ax.legend(handles=legend_elements, loc="lower right", framealpha=0.8)
+    ax.legend(handles=legend_elements, loc="lower right", frameon=False)
 
     fig.tight_layout()
     return fig
 
 
 def main() -> None:
+    parse_no_arguments(__doc__)
     df = load_data()
     output_dir = figure_output_dir()
 

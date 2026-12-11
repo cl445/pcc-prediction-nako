@@ -1,7 +1,7 @@
-"""Pin the raw NAKO variable behind each extracted column that was once wrong.
+"""Pin the raw NAKO variable behind extracted columns that are easy to mislabel.
 
-Until 2026-09-28 several extractors gave a NAKO variable a name it does not
-have, and two derived features rested on that name (DECISIONS §2.34). Each
+An extractor must give a NAKO variable the name the data dictionary gives it,
+and two derived features rest on such names (DECISIONS §2.34). Each
 test feeds a one-row raw frame in which only the variable under test is set
 and checks that the value lands in the column that means the same thing.
 """

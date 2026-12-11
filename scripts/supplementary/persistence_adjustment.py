@@ -35,6 +35,8 @@ from rich.console import Console
 from rich.logging import RichHandler
 from rich.table import Table
 
+from pcc_analysis._cli import parse_no_arguments
+from pcc_analysis._provenance import write_output_provenance
 from pcc_analysis.config import get_paper_constants_dir, load_config
 from pcc_analysis.data_manager import load_pipeline_data
 from pcc_analysis.sensitivity import (
@@ -141,6 +143,7 @@ def _odds_ratio_cell(model: OddsRatio | None) -> str:
 
 
 def main() -> None:
+    parse_no_arguments(__doc__)
     logging.basicConfig(
         level=logging.INFO,
         format="%(message)s",
@@ -192,14 +195,27 @@ def main() -> None:
     # question. A baseline coefficient of exactly zero leaves the ratio
     # undefined rather than merely imprecise, which is again a missing number
     # and not a zero one.
+    # Model B drops participants without a current assessment, so the
+    # baseline-only coefficient it is compared with comes from a refit on the
+    # same participants.
+    rows_b = X_b.dropna().index
+    fit_reference = _try_odds_ratios(
+        "Model A on the sample of B",
+        y.loc[rows_b],
+        X_a.loc[rows_b],
+        ["baseline_mh_pos"],
+    )
+    reference = None if fit_reference is None else fit_reference["baseline_mh_pos"]
     shrinkage: dict[str, Any] = {
-        "estimable": model_a is not None and base_b is not None
+        "estimable": reference is not None and base_b is not None
     }
     shrink_ratio: float | None = None
-    if model_a is not None and base_b is not None:
-        coef_a, coef_b = model_a.log_odds, base_b.log_odds
+    if reference is not None and base_b is not None:
+        coef_a, coef_b = reference.log_odds, base_b.log_odds
         shrink_ratio = (coef_a - coef_b) / coef_a if coef_a != 0 else None
         shrinkage |= {
+            "n": reference.n,
+            "or_baseline_only_same_sample": reference.point,
             "logit_coef_baseline_only": coef_a,
             "logit_coef_persistence_adjusted": coef_b,
             "shrink_ratio": shrink_ratio,
@@ -259,6 +275,7 @@ def main() -> None:
 
     out_path = get_paper_constants_dir() / "persistence_adjustment.json"
     out_path.write_text(json.dumps(summary, indent=2))
+    write_output_provenance(out_path)
 
     tbl = Table(title="Persistence adjustment for baseline-MH → PCC", show_header=True)
     tbl.add_column("Model", style="bold")

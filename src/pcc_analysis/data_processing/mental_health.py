@@ -38,7 +38,7 @@ _MENTAL_HEALTH_COLUMNS: dict[str, str] = {
     "a_emo_gad7_cut10": "gad7_moderate_anxiety",
     "a_emo_gad7_dia": "gad7_severity_category",
     "a_emo_mini_dxmdd": "mini_major_depression",
-    "a_emo_mini_dxmdd_imp": "mini_major_depression_imputed",
+    "a_emo_mini_dxmdd_imp": "mini_major_depression_impaired",
     "a_emo_miniscr_dp": "mini_screen_depression",
     "a_emo_inz_dp": "depression_incidence",
     "a_emo_age_dp": "age_depression_onset",
@@ -64,6 +64,40 @@ def _extract_mental_health(df: DataFrame) -> DataFrame:
     for col in r.columns:
         if col != "ID":
             r[col] = r[col].replace(NAKO_SENTINEL_CODES, pd.NA)
+    return _code_mini_screen_negatives(r)
+
+
+MINI_SCREEN_COLUMN = "mini_screen_depression"
+MINI_DIAGNOSIS_COLUMNS = ("mini_major_depression", "mini_major_depression_impaired")
+"""MINI major depression, without and with the impairment criterion."""
+
+
+def _code_mini_screen_negatives(r: DataFrame) -> DataFrame:
+    """Record a negative MINI screen as no major depression.
+
+    The NAKO derives the MINI diagnosis only "for participants who screen
+    positive" and codes everyone else as not assessable. A participant who
+    denies both screening questions cannot meet the criteria of major
+    depression, so for them the diagnosis is known to be negative. Left as
+    missing, it is absent for about four in five participants and the
+    diagnosis drops out of every model.
+
+    Screen-positive participants without a derived diagnosis stay missing:
+    the diagnostic module was not administered to all of them.
+    """
+    if MINI_SCREEN_COLUMN not in r.columns:
+        return r
+    screen_negative = r[MINI_SCREEN_COLUMN] == 0
+    for col in MINI_DIAGNOSIS_COLUMNS:
+        if col not in r.columns:
+            continue
+        fill = screen_negative & r[col].isna()
+        r[col] = r[col].mask(fill, 0)
+        logger.info(
+            "%s: %d screen-negative participants recorded as no diagnosis",
+            col,
+            int(fill.sum()),
+        )
     return r
 
 

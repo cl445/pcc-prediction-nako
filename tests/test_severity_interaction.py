@@ -549,3 +549,68 @@ def test_the_constants_block_survives_an_axis_that_does_not_identify() -> None:
     for stem in _mod._TEX_AXIS_NAMES.values():
         assert f"\\resSev{stem}Or}}" not in tex
     assert "\\resSevMriHospOr}" not in tex
+
+
+def test_a_second_infection_after_the_outcome_window_is_no_reinfection() -> None:
+    """The outcome covers months 4 to 12 after the first infection."""
+    index = pd.Index(range(6), name="ID")
+    acute = pd.DataFrame(
+        {
+            "ID": list(index),
+            "acute_hospitalised": [False] * 6,
+            "n_infections": [1, 2, 2, 2, 2, np.nan],
+            "first_infection_months": [10.0, 10.0, 10.0, 10.0, 10.0, 10.0],
+            # None; inside the window; on its last month; after it; undated.
+            "second_infection_months": [np.nan, 16.0, 22.0, 23.0, np.nan, np.nan],
+        }
+    )
+
+    class _Manager:
+        def load_acute_infection(self) -> pd.DataFrame:
+            return acute
+
+    def _manager(_processed_dir: Path | None = None) -> _Manager:
+        return _Manager()
+
+    original = _mod.NakoDataManager
+    _mod.NakoDataManager = _manager
+    try:
+        severity = load_severity(index)
+    finally:
+        _mod.NakoDataManager = original
+
+    assert severity["reinfected"].tolist()[:4] == [0.0, 1.0, 1.0, 0.0]
+    # A reported reinfection without a date, and an unknown count, stay open.
+    assert severity["reinfected"].iloc[4:].isna().all()
+    assert severity["reinfected_any"].tolist()[:5] == [0.0, 1.0, 1.0, 1.0, 1.0]
+
+
+def test_a_second_infection_in_the_month_of_the_first_is_not_counted() -> None:
+    index = pd.Index(range(3), name="ID")
+    acute = pd.DataFrame(
+        {
+            "ID": list(index),
+            "acute_hospitalised": [False] * 3,
+            "n_infections": [2, 2, 2],
+            "first_infection_months": [10.0, 10.0, 10.0],
+            # Same month; before the first infection; one month later.
+            "second_infection_months": [10.0, 8.0, 11.0],
+        }
+    )
+
+    class _Manager:
+        def load_acute_infection(self) -> pd.DataFrame:
+            return acute
+
+    def _manager(_processed_dir: Path | None = None) -> _Manager:
+        return _Manager()
+
+    original = _mod.NakoDataManager
+    _mod.NakoDataManager = _manager
+    try:
+        severity = load_severity(index)
+    finally:
+        _mod.NakoDataManager = original
+
+    assert severity["reinfected"].iloc[:2].isna().all()
+    assert severity["reinfected"].iloc[2] == 1.0

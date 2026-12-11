@@ -8,7 +8,7 @@ against demographics (age, sex, centre) via DML, so the reported effect
 is "over and above" sex. What that does *not* show is whether the effect
 *differs* by sex — an association that is absent in one sex and twice as
 large in the other averages to the same adjusted estimate as one that is
-uniform. This script adds two complementary, pre-specified
+uniform. This script adds two complementary
 sensitivity analyses on the same composite baseline-MH exposure and the
 same clean-controls MRI analytic sample used for the E-value
 (``evalue.py``), without any pipeline re-fit:
@@ -43,6 +43,8 @@ from rich.table import Table
 from scipy import stats
 from sklearn.metrics import roc_auc_score
 
+from pcc_analysis._cli import parse_no_arguments
+from pcc_analysis._provenance import write_output_provenance
 from pcc_analysis.config import get_paper_constants_dir
 from pcc_analysis.data_manager import load_pipeline_data
 from pcc_analysis.sensitivity import composite_mh_positive, fit_logit, is_estimable
@@ -236,6 +238,7 @@ def _fmt_or(
 
 
 def main() -> None:
+    parse_no_arguments(__doc__)
     logging.basicConfig(
         level=logging.INFO,
         format="%(message)s",
@@ -294,6 +297,7 @@ def main() -> None:
 
     out_path = get_paper_constants_dir() / "sex_interaction.json"
     out_path.write_text(json.dumps(summary, indent=2))
+    write_output_provenance(out_path)
 
     # Pretty-print
     tbl = Table(

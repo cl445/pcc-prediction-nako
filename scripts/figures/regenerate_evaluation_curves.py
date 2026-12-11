@@ -17,6 +17,7 @@ from sklearn.metrics import (
     roc_curve,
 )
 
+from pcc_analysis._cli import parse_no_arguments
 from pcc_analysis.evaluation import expected_calibration_error, quantile_bin_edges
 
 # --- Config ---
@@ -85,6 +86,7 @@ def set_panel_title(ax: plt.Axes, letter: str, title: str) -> None:
 
 
 def main() -> None:
+    parse_no_arguments(__doc__)
     df = pd.read_csv(PREDICTIONS_PATH)
     y_true = df["y_true"].to_numpy()
     y_pred = df["y_pred_proba"].to_numpy()
@@ -121,8 +123,8 @@ def main() -> None:
     ax.plot([0, 1], [0, 1], "k--", linewidth=0.8, label="Chance")
     ax.set_xlabel("False-positive rate")
     ax.set_ylabel("True-positive rate")
-    set_panel_title(ax, "A", "ROC curve")
-    ax.legend(loc="lower right", fontsize="small")
+    set_panel_title(ax, "a", "ROC curve")
+    ax.legend(loc="lower right", fontsize="small", frameon=False)
     ax.grid(alpha=0.2, linestyle="--")
 
     # (B) PR Curve
@@ -143,8 +145,8 @@ def main() -> None:
     )
     ax.set_xlabel("Recall")
     ax.set_ylabel("Precision")
-    set_panel_title(ax, "B", "Precision-recall curve")
-    ax.legend(loc="upper right", fontsize="small")
+    set_panel_title(ax, "b", "Precision-recall curve")
+    ax.legend(loc="upper right", fontsize="small", frameon=False)
     ax.grid(alpha=0.2, linestyle="--")
 
     # (C) Calibration Curve with CIs — zoomed to data range
@@ -178,8 +180,8 @@ def main() -> None:
     ax.set_ylim(0, min(ci_high.max() * 1.3, 1.0))
     ax.set_xlabel("Predicted probability")
     ax.set_ylabel("Observed frequency")
-    set_panel_title(ax, "C", "Calibration curve")
-    ax.legend(loc="upper left", fontsize="small")
+    set_panel_title(ax, "c", "Calibration curve")
+    ax.legend(loc="upper left", fontsize="x-small", frameon=False)
     ax.grid(alpha=0.2, linestyle="--")
 
     # Add ECE annotation
@@ -190,7 +192,6 @@ def main() -> None:
         transform=ax.transAxes,
         ha="right",
         va="bottom",
-        bbox={"boxstyle": "round,pad=0.3", "facecolor": "wheat", "alpha": 0.5},
     )
 
     fig.tight_layout()

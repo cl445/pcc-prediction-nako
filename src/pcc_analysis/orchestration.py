@@ -58,9 +58,9 @@ logger = logging.getLogger(__name__)
 ABLATION_BLOCKS: dict[str, str] = {"mri": "mri_"}
 """Modality blocks the block ablation removes together, block name to prefix.
 
-A block is every modality whose name starts with the prefix. The six MRI
-atlases are the one block the manuscript asks about: masked one at a time,
-the other five still carry the same information, so the single-modality
+A block is every modality whose name starts with the prefix. The brain-MRI
+inputs are the one block the manuscript asks about: masked one at a time,
+the others still carry much of the same information, so the single-modality
 ablation cannot say what the block as a whole contributes.
 """
 
@@ -452,7 +452,7 @@ class PCCMultimodalPipeline:
         """Build per-modality pipelines for every key the loader produced.
 
         Prefix conventions:
-        - ``mri_<atlas>`` — six MRI parcellations.
+        - ``mri_<block>`` — the brain-MRI blocks of ``mri_blocks.MRI_BLOCKS``.
         - ``mh_<instrument>`` — five MH sub-modalities produced by
           ``load_pipeline_data(split_mh_submodalities=True)``
           (``mh_phq9``, ``mh_gad7``, ``mh_mini``, ``mh_panic``,
@@ -485,7 +485,7 @@ class PCCMultimodalPipeline:
                 if mod in mapping:
                     pipes[mod] = mapping[mod]()
                 elif mod.startswith("mri_"):
-                    pipes[mod] = factory.create_mri_pipeline(mod.replace("mri_", ""))
+                    pipes[mod] = factory.create_mri_pipeline(mod)
                 elif mod.startswith("mh_"):
                     pipes[mod] = factory.create_mental_health_pipeline()
                 else:
@@ -704,6 +704,7 @@ class PCCMultimodalPipeline:
         )
         mod_df = pd.DataFrame(modality_scores)
         mod_df.to_csv(self.output_dir / "modality_scores_cv.csv", index=False)
+        self._save_held_out_predictions(per_fold_oos, y_oof)
 
         if not mod_df.empty:
             fig = plot_modality_contribution_comparison(mod_df)
@@ -736,6 +737,35 @@ class PCCMultimodalPipeline:
             "modality_scores": modality_scores,
             "feature_importance_permutation": perm_importance_df,
         }
+
+    def _save_held_out_predictions(
+        self, per_fold_oos: list[PerFoldOoS], y_pred_proba: np.ndarray
+    ) -> None:
+        """Write every participant's held-out predictions, one row each.
+
+        The stacked prediction and the prediction of each base learner, all
+        from models that never saw the participant. Subgroup analyses read
+        this file, so that a question asked later (does the result hold in
+        women, after hospitalisation) needs no new run.
+
+        Rows are identified by their position in the analytic sample, not by
+        participant ID, so the file carries no identifier. A reader reloads
+        the sample with the same arguments and checks ``y_true`` before
+        joining anything by position.
+        """
+        frames = []
+        for fold in per_fold_oos:
+            frame = pd.DataFrame(fold["test_preds"], columns=fold["modality_names"])
+            frame.insert(0, "y_pred_proba", y_pred_proba[fold["test_idx"]])
+            frame.insert(0, "y_true", np.asarray(fold["y_te"]).astype(int))
+            frame.insert(0, "fold", fold["fold_idx"] + 1)
+            frame.insert(0, "row", fold["test_idx"])
+            frames.append(frame)
+        if not frames:
+            return
+        pd.concat(frames).sort_values("row").to_csv(
+            self.output_dir / "held_out_predictions.csv", index=False
+        )
 
     def _permutation_test_cv(
         self,
@@ -1180,6 +1210,16 @@ class PCCMultimodalPipeline:
             except ValueError as e:
                 logger.warning("Skipping OoS block ablation: %s", e)
                 return None
+        # A block that is the whole stack leaves nothing to retrain on: the
+        # MRI-only stack is the block. That is not a failure of the analysis.
+        blocks = {
+            name: members
+            for name, members in blocks.items()
+            if len(members) < len(modality_names)
+        }
+        if not blocks:
+            logger.info("Skipping OoS block ablation: the block is the whole stack")
+            return None
         try:
             n_total = sum(len(f["y_te"]) for f in per_fold_oos)
             n_train = int(np.mean([len(f["y_tr"]) for f in per_fold_oos]))

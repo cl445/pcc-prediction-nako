@@ -256,8 +256,9 @@ use-ignore-files = false
 # regenerate_* scripts import their sibling `_style` module the way the
 # interpreter resolves it at runtime -- from the script's own directory.
 # `scripts` is there for the same reason: check_paper_tables imports its
-# sibling check_paper_constants.
-search-path = [".", "src", "scripts", "scripts/figures"]
+# sibling check_paper_constants, and `scripts/supplementary` because
+# exposure_definition_sensitivity imports its sibling severity_interaction.
+search-path = [".", "src", "scripts", "scripts/figures", "scripts/supplementary"]
 # Nothing is replaced by `Any`: every dependency, sklearn included, is
 # type-checked. `sklearn.base` describes estimators nominally through
 # BaseEstimator and TransformerMixin, while this codebase describes them

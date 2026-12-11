@@ -19,8 +19,8 @@ indistinguishable from a primary run by its config: the flag contributes no
 field to ``config.csv`` and no tag to the auto-generated directory name. The
 only evidence that the split actually happened is the presence of the five
 ``mh_*`` entries in the modality artifacts, so this script refuses to emit
-anything if they are not all there. A 2026-04-25 run silently trained with
-no mental-health input at all and lost 0.06 ROC-AUC without failing.
+anything if they are not all there. Without that check a run can train with
+no mental-health input at all and lose 0.06 ROC-AUC without failing.
 
 Outputs:
     results/paper/constants/mh_submodality_panel.json
@@ -44,6 +44,7 @@ from rich.console import Console
 from rich.logging import RichHandler
 from rich.table import Table
 
+from pcc_analysis._provenance import write_output_provenance
 from pcc_analysis.config import get_paper_constants_dir
 from pcc_analysis.run_comparability import assert_comparable_runs
 
@@ -318,6 +319,7 @@ def main() -> None:
     constants_dir = get_paper_constants_dir()
     json_path = constants_dir / "mh_submodality_panel.json"
     json_path.write_text(json.dumps(panel, indent=2))
+    write_output_provenance(json_path)
     tex_path = constants_dir / "mh_submodality_panel_tex.tex"
     tex_path.write_text("\n".join(_tex_lines(panel)) + "\n")
     console.print(f"\nWrote {json_path}\n      {tex_path}")

@@ -1,6 +1,6 @@
 # Multimodal Prediction of Post-COVID Condition (PCC)
 
-Reproducible analysis pipeline for the paper: *"Pre-Infection Mental Health, but Not Brain Volumetry, Predicts Risk of Post-COVID Condition: A Population-Based Cohort Study in the German National Cohort (NAKO)"*
+Reproducible analysis pipeline for the paper: *"Pre-Infection Brain Structure Carries Little Information About Post-COVID Condition Whereas Depression and Anxiety Predict It: A Population-Based Cohort Study in the German National Cohort (NAKO)"*
 
 ## Overview
 
@@ -102,12 +102,15 @@ The graph is:
 2. **Pipeline runs** — `pipeline/02_run_pipeline.py` once per configuration,
    each to a deterministic directory under `results/runs/`:
    `primary`, `control`, `neurocog`, `mixed_controls`, `no_dml`, `split_mh`,
-   `lean_mri`, `control_lean`, `lean_non_mri`, `lean_pooled`
+   `mri_only`, `mri_only_no_dml`, `lean_mri`, `control_lean`, `lean_non_mri`,
+   `lean_pooled`
 3. **Transfer** — `pipeline/03_apply_transfer.py` (lean MRI model → non-MRI
    cohort, no refit) → `results/runs/transfer_lean_mri_to_non_mri/`
 4. **Figures + statistics** — `pipeline/04_generate_figures.py`,
    `pipeline/05_compute_statistics.py`
 5. **Supplementary analyses** — everything under `scripts/supplementary/`
+6. **Paper tables** — `scripts/paper_tables.py` turns run outputs into the
+   table rows the manuscripts include
 
 ### Pipeline configurations
 
@@ -259,6 +262,18 @@ holds its own edits and cannot simply be overwritten.
 | Lean classifier clinical-utility panel (DCA) | `supplementary/lean_clinical_utility.py` |
 | MRI feature positive control | `supplementary/mri_positive_control.py` |
 | Reporting-style robustness analyses | `supplementary/reporting_style_robustness.py` |
+| Measured against self-reported olfaction | `supplementary/olfactory_objective_anchor.py` |
+| MRI associations feature by feature, global measures | `supplementary/mri_univariate.py` |
+| Brain-age gap | `supplementary/mri_brain_age.py` |
+| MRI-only model and mean of the blocks, by subgroup | `supplementary/mri_subgroups.py` |
+| Joint ablation of the MRI blocks | `supplementary/block_ablation.py` |
+| MRI over demographics, with and without orthogonalization | `supplementary/mri_over_demographics.py` |
+| Exposure definition (composite against symptom scales) | `supplementary/exposure_definition_sensitivity.py` |
+| Who the analytic sample lost | `supplementary/inclusion_comparison.py` |
+| Completeness rule of the outcome | `supplementary/outcome_completeness_sensitivity.py` |
+| Transfer intercept under other interval schemes | `supplementary/transfer_intercept_sensitivity.py` |
+| Spread of the transfer over refits (needs archived run directories) | `supplementary/transfer_refit_spread.py` |
+| Generated table rows | `paper_tables.py` |
 
 ### Core pipeline steps individually
 
@@ -353,6 +368,7 @@ particular variable.
 │   ├── config.py                # Configuration loader
 │   ├── data_processing/         # Raw CSV → Parquet, one module per modality
 │   ├── data_manager.py          # Parquet loading and alignment
+│   ├── mri_blocks.py            # The nine brain-MRI blocks, defined once
 │   ├── preprocessing.py         # Categorical encoding, type handling
 │   ├── modality_pipelines.py    # Per-modality sklearn pipelines
 │   ├── orthogonalization.py     # DML confounder removal
@@ -389,10 +405,25 @@ particular variable.
 │   │   ├── mri_positive_control.py     # MRI feature positive control (age/sex)
 │   │   ├── inclusion_comparison.py     # Who enters the analytic sample, and who does not
 │   │   ├── severity_interaction.py     # Acute-course effect modification
-│   │   └── reporting_style_robustness.py # Chemosensory / difference-in-association / mixed-controls
+│   │   ├── reporting_style_robustness.py # Chemosensory / difference-in-association / mixed-controls
+│   │   ├── olfactory_objective_anchor.py # Measured against self-reported olfaction
+│   │   ├── block_ablation.py           # MRI block ablation, masked and retrained
+│   │   ├── mri_univariate.py           # MRI associations feature by feature, global measures
+│   │   ├── mri_brain_age.py            # Brain-age gap
+│   │   ├── mri_subgroups.py            # MRI-only model and mean of the blocks, by subgroup
+│   │   ├── mri_over_demographics.py    # MRI over demographics, with and without orthogonalization
+│   │   ├── exposure_definition_sensitivity.py # Composite against symptom scales
+│   │   ├── outcome_completeness_sensitivity.py # Completeness rule of the outcome
+│   │   ├── transfer_intercept_sensitivity.py # Transfer intercept under other interval schemes
+│   │   └── transfer_refit_spread.py    # Spread of the transfer over refits
 │   ├── figures/                        # Manuscript figure rendering (PGF), see its README
+│   ├── paper_tables.py                 # Table rows generated from run outputs
+│   ├── check_paper_constants.py        # Manuscript constants against the run outputs
+│   ├── check_paper_tables.py           # Manuscript table cells against the run outputs
+│   ├── build_mri_variable_map.py       # MRI variable-to-block table from the data dictionary
 │   ├── check_decision_refs.py          # Every §N.M cited in the tree exists
-│   └── recompute_confidence_intervals.py # Rebuild bootstrap CIs from predictions.csv
+│   ├── recompute_confidence_intervals.py # Rebuild bootstrap CIs from predictions.csv
+│   └── recompute_transfer_calibration.py # Rebuild the transfer's calibration intervals
 ├── smoke_test/                  # Synthetic-data generator and its profile
 ├── tests/                       # Test suite (`make test`)
 ├── data/                        # Generated data (not tracked)
@@ -420,7 +451,7 @@ data, any derived participant-level artifact, or any result file: `data/`,
 `smoke_test/profiles/default.json` is the one file derived from the real data.
 It holds per-column marginal distributions used to shape synthetic fixtures —
 means, standard deviations, missingness fractions and category proportions
-across 928 variables, each rounded to three significant figures. It contains no
+across 1166 variables, each rounded to three significant figures. It contains no
 minima or maxima, no cross-tabulations, no row or column counts, and no
 participant-level value of any kind; see `smoke_test/profiles/README.md`.
 
@@ -437,14 +468,19 @@ Flint C, Spreckelsen C, Otto C, Mikolajczyk R, Frost J, Claaß LV, Fasshauer JM,
 Scholz M, Buschmann L, Rübsamen N, Wright MN, Burk L, Bamberg F, Schlett CL,
 Niendorf T, Forsting M, Li Y, Steindorf K, Karrasch S, Leitzmann M, Haug S,
 Bärnighausen TW, Schmidt B, Harries M, Melhorn V, Krist L, Keil T, Peters A,
-Opel N. Pre-Infection Mental Health, but Not Brain Volumetry, Predicts Risk of
-Post-COVID Condition: A Population-Based Cohort Study in the German National
-Cohort (NAKO). medRxiv 2026.09.09.26362611 [Preprint]. Posted 2026-09-10.
+Opel N. Pre-Infection Brain Structure Carries Little Information About
+Post-COVID Condition Whereas Depression and Anxiety Predict It: A
+Population-Based Cohort Study in the German National Cohort (NAKO). medRxiv
+2026.09.09.26362611 [Preprint]. First posted 2026-09-10.
 https://doi.org/10.64898/2026.09.09.26362611
 
 Version 1 of the preprint was produced with the code tagged `v1.1.0` in this
 repository, version 2 with `v1.2.0`. `v1.2.1` changes only the synthetic
 smoke-test data and the guards around it; the analysis results are identical.
+Version 3 was produced with `v1.3.0`. That release assigns the brain MRI
+variables to nine blocks, one for each derived imaging dataset, and adds
+analyses of brain structure outside the prediction model, so its results
+differ from those of the earlier releases.
 
 ## License
 
