@@ -10,7 +10,7 @@ abstract: >-
   cross-validation with per-modality base learners, DML orthogonalisation,
   and an XGBoost meta-learner.
 type: software
-version: 1.3.0
+version: 1.3.2
 license: MIT
 identifiers:
   - type: doi

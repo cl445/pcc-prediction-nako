@@ -1855,3 +1855,15 @@ The prediction pipeline and its main numbers are unaffected. The corrections bel
 **Result:** With the orthogonalized features the ROC-AUC moves from 0.578 to 0.581 (difference 0.002; −0.002 to 0.006). Without orthogonalization it moves from 0.578 to 0.586 (0.008; 0.001 to 0.014; mean of the within-fold differences 0.005). The demographics base learner enters age linearly, so part of the increment may be age and head-size information; the analysis cannot separate that from brain structure. The increment is within the bound the block intervals give. Added after all other results were known.
 
 **Where:** `scripts/supplementary/mri_over_demographics.py`, `scripts/run_analysis.sh` (panels), `tests/test_mri_association_helpers.py`
+
+### 2.46 Corona-2 questionnaires the cohort flags as doubtful (2026-12-12)
+
+**Decision:** The analytic samples keep participants whose Corona-2 questionnaire was filled in by a relative (`d_co2_t1 = 2`) or whose stated birth date or sex does not match the cohort's record (`d_co2_val_agesex = 0`). `survey_quality_sensitivity.py` re-evaluates the main results without them. A future refit of the models should exclude them in `load_pipeline_data`.
+
+**Rationale:** The NAKO data handbook (November 2025, section 12.7.3) advises that such questionnaires may have to be left out, because the answers may not belong to the participant they are filed under. The rule was noticed after the models had been fitted. Excluding the participants in the loader changes every fold and every number, for a group of under one per cent.
+
+**Result:** 69 of 8,461 participants in the MRI sample carry one of the two flags (18 relative, 52 age or sex) and 357 of 41,404 in the sample without MRI. Without them the stacked model has a ROC-AUC of 0.664, the mental-health base learner 0.639, the mean of the nine MRI base learners 0.517 (0.503 to 0.531), the transferred model 0.661, and the odds ratio of baseline mental health is 2.06 (1.83 to 2.32). None differs from the value with them in the third decimal, respectively the second for the odds ratio.
+
+**Scope:** The export holds 117,461 Corona-2 records. Of these, 2,394 have no block of questions answered and 110,383 have at most seven of seventeen blocks unanswered, which is within eight of the 110,375 completed questionnaires the cohort's publications report. Records without an observable outcome never enter a sample.
+
+**Where:** `scripts/supplementary/survey_quality_sensitivity.py`, `scripts/run_analysis.sh` (supplementary analyses on the raw export), `tests/test_survey_quality.py`

@@ -271,6 +271,7 @@ holds its own edits and cannot simply be overwritten.
 | Exposure definition (composite against symptom scales) | `supplementary/exposure_definition_sensitivity.py` |
 | Who the analytic sample lost | `supplementary/inclusion_comparison.py` |
 | Completeness rule of the outcome | `supplementary/outcome_completeness_sensitivity.py` |
+| Results without questionnaires the cohort flags as doubtful | `supplementary/survey_quality_sensitivity.py` |
 | Transfer intercept under other interval schemes | `supplementary/transfer_intercept_sensitivity.py` |
 | Spread of the transfer over refits (needs archived run directories) | `supplementary/transfer_refit_spread.py` |
 | Generated table rows | `paper_tables.py` |
@@ -414,6 +415,7 @@ particular variable.
 │   │   ├── mri_over_demographics.py    # MRI over demographics, with and without orthogonalization
 │   │   ├── exposure_definition_sensitivity.py # Composite against symptom scales
 │   │   ├── outcome_completeness_sensitivity.py # Completeness rule of the outcome
+│   │   ├── survey_quality_sensitivity.py # Results without doubtful questionnaires
 │   │   ├── transfer_intercept_sensitivity.py # Transfer intercept under other interval schemes
 │   │   └── transfer_refit_spread.py    # Spread of the transfer over refits
 │   ├── figures/                        # Manuscript figure rendering (PGF), see its README
@@ -480,7 +482,10 @@ smoke-test data and the guards around it; the analysis results are identical.
 Version 3 was produced with `v1.3.0`. That release assigns the brain MRI
 variables to nine blocks, one for each derived imaging dataset, and adds
 analyses of brain structure outside the prediction model, so its results
-differ from those of the earlier releases.
+differ from those of the earlier releases. `v1.3.1` changes only the row labels
+of the BMI categories in one table. `v1.3.2` adds one sensitivity analysis of
+the results without questionnaires the cohort flags as doubtful; all other
+results are identical to `v1.3.0`.
 
 Releases from `v1.3.0` on are archived at Zenodo.
 https://doi.org/10.5281/zenodo.25105143 always resolves to the latest release;

@@ -704,6 +704,7 @@ if should_run supplementary; then
     supp scripts/supplementary/olfactory_objective_anchor.py
     supp scripts/supplementary/exposure_definition_sensitivity.py
     supp_raw_nako scripts/supplementary/outcome_completeness_sensitivity.py
+    supp_raw_nako scripts/supplementary/survey_quality_sensitivity.py
 fi
 
 # --- 6. Supplementary panels that consume the pipeline run directories -----
